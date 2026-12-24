@@ -3,6 +3,7 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import { env } from "./config/env.js";
 import { errorHandler, notFoundHandler } from "./middlewares/errorHandler.js";
+import { apiRouter } from "./routes/index.js";
 
 export function createApp() {
   const app = express();
@@ -26,7 +27,11 @@ export function createApp() {
       success: true,
       name: "Bechedaw.com API",
       message: "Community Buy & Sell Marketplace",
-      endpoints: { health: "/api/health" },
+      endpoints: {
+        health: "/api/health",
+        categories: "/api/categories",
+        listings: "/api/listings",
+      },
     });
   });
 
@@ -38,6 +43,8 @@ export function createApp() {
       timestamp: new Date().toISOString(),
     });
   });
+
+  app.use("/api", apiRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

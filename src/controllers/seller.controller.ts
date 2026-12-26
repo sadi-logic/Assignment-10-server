@@ -8,6 +8,7 @@ import {
   type ApplicationStatus,
   type IUser,
   type ListingStatus,
+  type OrderStatus,
   type SellerStatus,
 } from "../models/index.js";
 import { AppError } from "../utils/AppError.js";
@@ -348,8 +349,8 @@ export async function adminGetStats(_req: Request, res: Response) {
     sellerGroups,
     listingGroups,
     featuredListings,
-    totalOrders,
-    pendingOrders,
+    orderGroups,
+    paidOrderTotals,
   ] = await Promise.all([
     User.countDocuments({}),
     User.countDocuments({ role: "admin" }),
@@ -361,8 +362,13 @@ export async function adminGetStats(_req: Request, res: Response) {
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
     Listing.countDocuments({ isFeatured: true }),
-    Order.countDocuments({}),
-    Order.countDocuments({ status: "pending" }),
+    Order.aggregate<{ _id: OrderStatus; count: number }>([
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+    Order.aggregate<{ _id: null; total: number; count: number }>([
+      { $match: { paymentStatus: "paid" } },
+      { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
+    ]),
   ]);
 
   const sellerCounts: Record<SellerStatus, number> = {
@@ -388,6 +394,19 @@ export async function adminGetStats(_req: Request, res: Response) {
   const sellerTotal = sellerCounts.pending + sellerCounts.approved + sellerCounts.rejected;
   const listingTotal = Object.values(listingCounts).reduce((sum, count) => sum + count, 0);
 
+  const orderCounts: Record<OrderStatus, number> = {
+    pending: 0,
+    confirmed: 0,
+    shipped: 0,
+    delivered: 0,
+    cancelled: 0,
+    refunded: 0,
+  };
+  for (const row of orderGroups) {
+    if (row._id) orderCounts[row._id] = row.count;
+  }
+  const totalOrders = Object.values(orderCounts).reduce((sum, count) => sum + count, 0);
+
   res.json({
     success: true,
     data: {
@@ -402,7 +421,12 @@ export async function adminGetStats(_req: Request, res: Response) {
         ...listingCounts,
         featured: featuredListings,
       },
-      orders: { total: totalOrders, pending: pendingOrders },
+      orders: {
+        total: totalOrders,
+        ...orderCounts,
+        paid: paidOrderTotals[0]?.count ?? 0,
+        paidVolume: paidOrderTotals[0]?.total ?? 0,
+      },
     },
   });
 }

@@ -1,5 +1,10 @@
 import { Router } from "express";
 import {
+  adminGetOrder,
+  adminListOrders,
+  adminRefundOrder,
+} from "../controllers/admin-order.controller.js";
+import {
   adminGetStats,
   adminListSellers,
   adminModerateSeller,
@@ -20,3 +25,7 @@ adminRouter.patch("/listings/:id", ...adminOnly, asyncHandler(moderateListing));
 
 adminRouter.get("/sellers", ...adminOnly, asyncHandler(adminListSellers));
 adminRouter.patch("/sellers/:userId", ...adminOnly, asyncHandler(adminModerateSeller));
+
+adminRouter.get("/orders", ...adminOnly, asyncHandler(adminListOrders));
+adminRouter.get("/orders/:id", ...adminOnly, asyncHandler(adminGetOrder));
+adminRouter.post("/orders/:id/refund", ...adminOnly, asyncHandler(adminRefundOrder));

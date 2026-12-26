@@ -6,6 +6,7 @@ import { orderRouter } from "./order.routes.js";
 import { paymentRouter } from "./payment.routes.js";
 import { profileRouter } from "./profile.routes.js";
 import { sellerRouter } from "./seller.routes.js";
+import { sellerOrderRouter } from "./seller-order.routes.js";
 
 export const apiRouter = Router();
 
@@ -13,6 +14,7 @@ apiRouter.use("/categories", categoryRouter);
 apiRouter.use("/listings", listingRouter);
 apiRouter.use("/orders", orderRouter);
 apiRouter.use("/payments", paymentRouter);
+apiRouter.use("/seller/orders", sellerOrderRouter);
 apiRouter.use("/seller-applications", sellerRouter);
 apiRouter.use("/profile", profileRouter);
 apiRouter.use("/admin", adminRouter);

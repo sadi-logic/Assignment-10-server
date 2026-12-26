@@ -3,6 +3,7 @@ import {
   createListing,
   deleteListing,
   getListingById,
+  getMyListingById,
   listListings,
   listMyListings,
   updateListing,
@@ -17,6 +18,7 @@ listingRouter.get("/", asyncHandler(listListings));
 
 // Seller's own listings — registered before "/:id" so "mine" is not read as an id
 listingRouter.get("/mine", ...sellerOnly, asyncHandler(listMyListings));
+listingRouter.get("/mine/:id", ...sellerOnly, asyncHandler(getMyListingById));
 
 listingRouter.get("/:id", asyncHandler(getListingById));
 listingRouter.post("/", ...sellerOnly, asyncHandler(createListing));

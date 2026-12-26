@@ -1,5 +1,10 @@
 import { Router } from "express";
 import {
+  adminGetStats,
+  adminListSellers,
+  adminModerateSeller,
+} from "../controllers/seller.controller.js";
+import {
   adminListListings,
   moderateListing,
 } from "../controllers/listing.controller.js";
@@ -8,5 +13,10 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 
 export const adminRouter = Router();
 
+adminRouter.get("/stats", ...adminOnly, asyncHandler(adminGetStats));
+
 adminRouter.get("/listings", ...adminOnly, asyncHandler(adminListListings));
 adminRouter.patch("/listings/:id", ...adminOnly, asyncHandler(moderateListing));
+
+adminRouter.get("/sellers", ...adminOnly, asyncHandler(adminListSellers));
+adminRouter.patch("/sellers/:userId", ...adminOnly, asyncHandler(adminModerateSeller));

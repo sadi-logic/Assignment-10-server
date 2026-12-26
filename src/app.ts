@@ -31,6 +31,9 @@ export function createApp() {
         health: "/api/health",
         categories: "/api/categories",
         listings: "/api/listings",
+        sellerApplications: "/api/seller-applications/me",
+        profile: "/api/profile",
+        admin: "/api/admin/stats",
       },
     });
   });

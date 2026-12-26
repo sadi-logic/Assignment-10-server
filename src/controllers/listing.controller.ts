@@ -1,4 +1,4 @@
-﻿import type { Request, Response } from "express";
+import type { Request, Response } from "express";
 import { Types, type QueryFilter, type PopulateOptions, type SortOrder } from "mongoose";
 import {
   Category,
@@ -55,11 +55,27 @@ function paginationMeta(page: number, limit: number, total: number) {
   return { page, limit, total, totalPages: Math.ceil(total / limit) };
 }
 
+/** Per-status totals across every listing (used for dashboard tabs). */
+async function countListingsByStatus(): Promise<Record<ListingStatus, number>> {
+  const grouped = await Listing.aggregate<{ _id: ListingStatus; count: number }>([
+    { $group: { _id: "$status", count: { $sum: 1 } } },
+  ]);
+  const counts: Record<ListingStatus, number> = {
+    pending: 0,
+    approved: 0,
+    rejected: 0,
+    sold: 0,
+    active: 0,
+  };
+  for (const row of grouped) counts[row._id] = row.count;
+  return counts;
+}
+
 /* ------------------------------------------------------------------ */
 /* Public catalog                                                      */
 /* ------------------------------------------------------------------ */
 
-/** GET /api/listings â€” public browse with search, filters, sort and pagination. */
+/** GET /api/listings — public browse with search, filters, sort and pagination. */
 export async function listListings(req: Request, res: Response) {
   const query = listListingsQuerySchema.parse(req.query);
   const filter: QueryFilter<IListing> = { status: { $in: PUBLIC_STATUSES } };
@@ -78,7 +94,10 @@ export async function listListings(req: Request, res: Response) {
     if (!category) {
       res.json({
         success: true,
-        data: { listings: [], pagination: paginationMeta(query.page, query.limit, 0) },
+        data: {
+          listings: [],
+          pagination: paginationMeta(query.page, query.limit, 0),
+        },
       });
       return;
     }
@@ -127,7 +146,7 @@ export async function listListings(req: Request, res: Response) {
   });
 }
 
-/** GET /api/listings/:id â€” public listing detail; increments the view counter. */
+/** GET /api/listings/:id — public listing detail; increments the view counter. */
 export async function getListingById(req: Request, res: Response) {
   const id = objectIdSchema.parse(req.params.id);
 
@@ -153,7 +172,7 @@ export async function getListingById(req: Request, res: Response) {
 /* Seller own listings (authenticated + approved seller)               */
 /* ------------------------------------------------------------------ */
 
-/** GET /api/listings/mine â€” the signed-in seller's own listings and status counts. */
+/** GET /api/listings/mine — the signed-in seller's own listings and status counts. */
 export async function listMyListings(req: Request, res: Response) {
   const user = req.user;
   if (!user) throw new AppError("Authentication required. Please log in.", 401);
@@ -202,7 +221,28 @@ export async function listMyListings(req: Request, res: Response) {
   });
 }
 
-/** POST /api/listings â€” an approved seller submits a new listing for review. */
+/** POST /api/listings — an approved seller submits a new listing for review. */
+/** GET /api/listings/mine/:id � the owner's own listing, whatever its status. */
+export async function getMyListingById(req: Request, res: Response) {
+  const user = req.user;
+  if (!user) throw new AppError("Authentication required. Please log in.", 401);
+
+  const id = objectIdSchema.parse(req.params.id);
+  const listing = await Listing.findOne({
+    _id: id,
+    sellerId: new Types.ObjectId(user.id),
+  })
+    .populate(LISTING_POPULATE)
+    .lean();
+
+  if (!listing) throw new AppError("Listing not found.", 404);
+
+  res.json({
+    success: true,
+    data: { listing: serializeListing(listing) },
+  });
+}
+
 export async function createListing(req: Request, res: Response) {
   const user = req.user;
   if (!user) throw new AppError("Authentication required. Please log in.", 401);
@@ -229,7 +269,7 @@ export async function createListing(req: Request, res: Response) {
   });
 }
 
-/** PATCH /api/listings/:id â€” owner edits a listing; it re-enters review. */
+/** PATCH /api/listings/:id — owner edits a listing; it re-enters review. */
 export async function updateListing(req: Request, res: Response) {
   const user = req.user;
   if (!user) throw new AppError("Authentication required. Please log in.", 401);
@@ -267,7 +307,7 @@ export async function updateListing(req: Request, res: Response) {
   });
 }
 
-/** DELETE /api/listings/:id â€” owner removes a listing that has no live orders. */
+/** DELETE /api/listings/:id — owner removes a listing that has no live orders. */
 export async function deleteListing(req: Request, res: Response) {
   const user = req.user;
   if (!user) throw new AppError("Authentication required. Please log in.", 401);
@@ -299,7 +339,7 @@ export async function deleteListing(req: Request, res: Response) {
 /* Admin moderation (authenticated admin only)                         */
 /* ------------------------------------------------------------------ */
 
-/** GET /api/admin/listings â€” every listing regardless of status, with filters. */
+/** GET /api/admin/listings — every listing regardless of status, with filters. */
 export async function adminListListings(req: Request, res: Response) {
   const query = adminListingsQuerySchema.parse(req.query);
   const filter: QueryFilter<IListing> = {};
@@ -314,7 +354,11 @@ export async function adminListListings(req: Request, res: Response) {
     if (!category) {
       res.json({
         success: true,
-        data: { listings: [], pagination: paginationMeta(query.page, query.limit, 0) },
+        data: {
+          listings: [],
+          counts: await countListingsByStatus(),
+          pagination: paginationMeta(query.page, query.limit, 0),
+        },
       });
       return;
     }
@@ -326,7 +370,7 @@ export async function adminListListings(req: Request, res: Response) {
   }
 
   const skip = (query.page - 1) * query.limit;
-  const [total, docs] = await Promise.all([
+  const [total, docs, counts] = await Promise.all([
     Listing.countDocuments(filter),
     Listing.find(filter)
       .sort(SORT_MAP[query.sort])
@@ -334,18 +378,20 @@ export async function adminListListings(req: Request, res: Response) {
       .limit(query.limit)
       .populate(LISTING_POPULATE)
       .lean(),
+    countListingsByStatus(),
   ]);
 
   res.json({
     success: true,
     data: {
       listings: docs.map(serializeListing),
+      counts,
       pagination: paginationMeta(query.page, query.limit, total),
     },
   });
 }
 
-/** PATCH /api/admin/listings/:id â€” approve, reject or toggle homepage feature. */
+/** PATCH /api/admin/listings/:id — approve, reject or toggle homepage feature. */
 export async function moderateListing(req: Request, res: Response) {
   const id = objectIdSchema.parse(req.params.id);
   const { action, rejectionReason } = moderateListingSchema.parse(req.body);

@@ -19,8 +19,14 @@ export interface IOrder extends Document {
   paymentStatus: PaymentStatus;
   shippingAddress: string;
   trackingNote?: string;
+  paidAt?: Date;
+  shippedAt?: Date;
   deliveredAt?: Date;
   cancelledAt?: Date;
+  /** Stripe Checkout Session currently attached to this order. */
+  stripeSessionId?: string;
+  /** Stripe PaymentIntent that settled this order (used for refunds). */
+  stripePaymentIntentId?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -45,8 +51,12 @@ const orderSchema = new Schema<IOrder>(
     },
     shippingAddress: { type: String, required: true },
     trackingNote: { type: String, default: "" },
+    paidAt: { type: Date },
+    shippedAt: { type: Date },
     deliveredAt: { type: Date },
     cancelledAt: { type: Date },
+    stripeSessionId: { type: String, default: "", index: true },
+    stripePaymentIntentId: { type: String, default: "" },
   },
   { collection: "orders", timestamps: true }
 );

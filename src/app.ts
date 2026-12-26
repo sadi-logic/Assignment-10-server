@@ -31,8 +31,13 @@ export function createApp() {
         health: "/api/health",
         categories: "/api/categories",
         listings: "/api/listings",
+        orders: "/api/orders",
+        payments: "/api/payments/confirm",
+        stripeWebhook: "/api/payments/webhook",
+        sellerOrders: "/api/seller/orders",
         sellerApplications: "/api/seller-applications/me",
         profile: "/api/profile",
+        adminOrders: "/api/admin/orders",
         admin: "/api/admin/stats",
       },
     });

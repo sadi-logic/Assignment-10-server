@@ -12,6 +12,10 @@ const envSchema = z.object({
   STRIPE_SECRET_KEY: z.string().optional().default(""),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(""),
   GEMINI_API_KEY: z.string().optional().default(""),
+  GEMINI_MODEL: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().trim().optional().default("gemini-3.5-flash-lite")
+  ),
   ADMIN_NAME: z.string().default("Bechedaw Admin"),
   ADMIN_EMAIL: z.string().email().optional().default("admin@bechedaw.com"),
   ADMIN_PASSWORD: z.string().optional().default(""),

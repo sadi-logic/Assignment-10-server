@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { Types, type QueryFilter, type PopulateOptions, type SortOrder } from "mongoose";
+import { Types, type QueryFilter, type SortOrder } from "mongoose";
 import {
   Category,
   Listing,
@@ -8,6 +8,11 @@ import {
   type ListingCondition,
   type ListingStatus,
 } from "../models/index.js";
+import {
+  LISTING_POPULATE,
+  PUBLIC_LISTING_STATUSES,
+  serializeListing,
+} from "../services/listing.service.js";
 import { AppError } from "../utils/AppError.js";
 import { escapeRegex, parseCsv } from "../utils/query.js";
 import {
@@ -21,13 +26,7 @@ import {
   updateListingSchema,
 } from "../validators/listing.validator.js";
 
-/** Statuses that may be shown to the public. */
-const PUBLIC_STATUSES: ListingStatus[] = ["approved", "active"];
-
-const LISTING_POPULATE: PopulateOptions[] = [
-  { path: "categoryId", select: "name slug" },
-  { path: "sellerId", select: "name profileImage businessName sellerStatus" },
-];
+const PUBLIC_STATUSES = PUBLIC_LISTING_STATUSES;
 
 type SortKey = "newest" | "price-asc" | "price-desc" | "popular";
 
@@ -37,14 +36,6 @@ const SORT_MAP: Record<SortKey, Record<string, SortOrder>> = {
   "price-desc": { price: -1, _id: -1 },
   popular: { views: -1, createdAt: -1 },
 };
-
-type SerializedListing = Record<string, unknown> & { id: string };
-
-/** Drops Mongo internals and exposes a string `id` next to `_id`. */
-function serializeListing(raw: object): SerializedListing {
-  const { __v: _version, ...rest } = raw as Record<string, unknown>;
-  return { ...rest, id: String(rest._id) };
-}
 
 function buildSearchFilter(search: string): QueryFilter<IListing> {
   const regex = { $regex: escapeRegex(search), $options: "i" };

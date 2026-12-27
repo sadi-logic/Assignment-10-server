@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { adminRouter } from "./admin.routes.js";
+import { assistantRouter } from "./assistant.routes.js";
 import { categoryRouter } from "./category.routes.js";
 import { listingRouter } from "./listing.routes.js";
 import { orderRouter } from "./order.routes.js";
@@ -13,6 +14,7 @@ import { sellerReviewRouter } from "./seller-review.routes.js";
 
 export const apiRouter = Router();
 
+apiRouter.use("/assistant", assistantRouter);
 apiRouter.use("/categories", categoryRouter);
 apiRouter.use("/listings", listingRouter);
 apiRouter.use("/orders", orderRouter);

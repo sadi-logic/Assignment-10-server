@@ -84,6 +84,10 @@ export async function listListings(req: Request, res: Response) {
     filter.isFeatured = query.featured === "true";
   }
 
+  if (query.seller) {
+    filter.sellerId = new Types.ObjectId(query.seller);
+  }
+
   if (query.categoryId) {
     filter.categoryId = new Types.ObjectId(query.categoryId);
   } else if (query.category) {

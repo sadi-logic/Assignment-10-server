@@ -38,6 +38,7 @@ export const listListingsQuerySchema = z.object({
   minPrice: z.preprocess(emptyToUndefined, z.coerce.number().min(0).optional()),
   maxPrice: z.preprocess(emptyToUndefined, z.coerce.number().min(0).optional()),
   featured: z.preprocess(emptyToUndefined, z.enum(["true", "false"]).optional()),
+  seller: z.preprocess(emptyToUndefined, objectIdSchema.optional()),
   sort: z.preprocess(emptyToUndefined, sortSchema.default("newest")),
   page: pageSchema,
   limit: limitSchema,

@@ -3,6 +3,7 @@ import {
   Listing,
   Order,
   Payment,
+  Review,
   User,
   type IOrder,
   type OrderStatus,
@@ -20,6 +21,13 @@ export interface OrderPaymentSummary {
   createdAt: string;
 }
 
+export interface OrderReviewSummary {
+  id: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+}
+
 export interface SerializedOrder extends Record<string, unknown> {
   id: string;
   amount: number;
@@ -28,6 +36,7 @@ export interface SerializedOrder extends Record<string, unknown> {
   shippingAddress: string;
   trackingNote: string;
   payment: OrderPaymentSummary | null;
+  review: OrderReviewSummary | null;
 }
 
 /** Shared population: order rows always carry the item, seller and buyer snapshots. */
@@ -97,7 +106,8 @@ function listingOf(value: unknown): Record<string, unknown> | null {
 /** Hides internal Stripe ids and converts populated refs into compact summaries. */
 export function serializeOrder(
   raw: object,
-  payment: OrderPaymentSummary | null = null
+  payment: OrderPaymentSummary | null = null,
+  review: OrderReviewSummary | null = null
 ): SerializedOrder {
   const record = raw as Record<string, unknown>;
   const amount =
@@ -124,7 +134,27 @@ export function serializeOrder(
     createdAt: record.createdAt ?? null,
     updatedAt: record.updatedAt ?? null,
     payment,
+    review,
   };
+}
+
+/** One review per order (unique index) - keyed by order id for serialization. */
+export async function loadReviewsByOrder(
+  orderIds: Types.ObjectId[]
+): Promise<Map<string, OrderReviewSummary>> {
+  const map = new Map<string, OrderReviewSummary>();
+  if (orderIds.length === 0) return map;
+
+  const reviews = await Review.find({ orderId: { $in: orderIds } }).lean();
+  for (const review of reviews) {
+    map.set(String(review.orderId), {
+      id: String(review._id),
+      rating: Number(review.rating) || 0,
+      comment: text(review.comment),
+      createdAt: new Date(review.createdAt).toISOString(),
+    });
+  }
+  return map;
 }
 
 /** Picks the most meaningful payment record per order (paid > refunded > pending > failed). */
@@ -161,13 +191,16 @@ export async function loadPaymentsByOrder(
   );
 }
 
-/** Serializes a batch of lean, populated orders with one payment lookup. */
+/** Serializes a batch of lean, populated orders with one payment + review lookup. */
 export async function serializeOrders(raws: object[]): Promise<SerializedOrder[]> {
   const ids = raws.map((raw) => new Types.ObjectId(String((raw as Record<string, unknown>)._id)));
-  const payments = await loadPaymentsByOrder(ids);
+  const [payments, reviews] = await Promise.all([
+    loadPaymentsByOrder(ids),
+    loadReviewsByOrder(ids),
+  ]);
   return raws.map((raw) => {
     const id = String((raw as Record<string, unknown>)._id);
-    return serializeOrder(raw, payments.get(id) ?? null);
+    return serializeOrder(raw, payments.get(id) ?? null, reviews.get(id) ?? null);
   });
 }
 

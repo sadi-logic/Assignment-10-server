@@ -8,6 +8,7 @@ import {
   listMyListings,
   updateListing,
 } from "../controllers/listing.controller.js";
+import { listListingReviews } from "../controllers/review.controller.js";
 import { sellerOnly } from "../middlewares/auth.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 
@@ -20,6 +21,7 @@ listingRouter.get("/", asyncHandler(listListings));
 listingRouter.get("/mine", ...sellerOnly, asyncHandler(listMyListings));
 listingRouter.get("/mine/:id", ...sellerOnly, asyncHandler(getMyListingById));
 
+listingRouter.get("/:id/reviews", asyncHandler(listListingReviews));
 listingRouter.get("/:id", asyncHandler(getListingById));
 listingRouter.post("/", ...sellerOnly, asyncHandler(createListing));
 listingRouter.patch("/:id", ...sellerOnly, asyncHandler(updateListing));

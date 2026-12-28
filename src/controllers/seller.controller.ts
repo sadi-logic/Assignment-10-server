@@ -11,8 +11,12 @@ import {
   type OrderStatus,
   type SellerStatus,
 } from "../models/index.js";
+import { LISTING_POPULATE, serializeListing } from "../services/listing.service.js";
+import { notify } from "../services/notification.service.js";
+import { ORDER_POPULATE, serializeOrders } from "../services/order.service.js";
 import { AppError } from "../utils/AppError.js";
 import { escapeRegex } from "../utils/query.js";
+import { adminSellerAccessSchema } from "../validators/admin.validator.js";
 import {
   adminSellersQuerySchema,
   moderateSellerSchema,
@@ -201,7 +205,7 @@ export async function adminListSellers(req: Request, res: Response) {
       .skip(skip)
       .limit(query.limit)
       .select(
-        "name email phone address profileImage role sellerStatus businessName businessDescription isBanned createdAt updatedAt"
+        "name email phone address profileImage role sellerStatus businessName businessDescription isBanned isSuspended createdAt updatedAt"
       )
       .lean(),
     User.aggregate<{ _id: SellerStatus | null; count: number }>([
@@ -323,6 +327,26 @@ export async function adminModerateSeller(req: Request, res: Response) {
 
   await user.save();
 
+  if (action === "approve") {
+    await notify({
+      userId: user._id,
+      type: "seller_approved",
+      title: "Your seller account is approved",
+      message: "You can now publish listings and start selling on Bechedaw.",
+      link: "/dashboard/seller/listings/new",
+    });
+  } else {
+    await notify({
+      userId: user._id,
+      type: "seller_rejected",
+      title: "Your seller application needs changes",
+      message: rejectionReason
+        ? `Reason: ${rejectionReason}`
+        : "Update your shop details and resubmit your application for review.",
+      link: "/become-seller",
+    });
+  }
+
   const admin = await User.findById(adminId).select("name email").lean();
 
   res.json({
@@ -386,6 +410,7 @@ export async function adminGetStats(_req: Request, res: Response) {
     rejected: 0,
     sold: 0,
     active: 0,
+    removed: 0,
   };
   for (const row of listingGroups) {
     if (row._id) listingCounts[row._id] = row.count;
@@ -427,6 +452,157 @@ export async function adminGetStats(_req: Request, res: Response) {
         paid: paidOrderTotals[0]?.count ?? 0,
         paidVolume: paidOrderTotals[0]?.total ?? 0,
       },
+    },
+  });
+}
+
+/** GET /api/admin/sellers/:userId - one seller with their listings and sales. */
+export async function adminGetSellerDetail(req: Request, res: Response) {
+  const targetId = req.params.userId;
+  if (typeof targetId !== "string" || !/^[0-9a-fA-F]{24}$/.test(targetId)) {
+    throw new AppError("Seller not found.", 404);
+  }
+  const userId = new Types.ObjectId(targetId);
+
+  const rawSeller = await User.findOne({ _id: userId, role: "seller" })
+    .select(
+      "name email phone address profileImage role sellerStatus businessName businessDescription isBanned isSuspended createdAt updatedAt"
+    )
+    .lean();
+  if (!rawSeller) throw new AppError("Seller not found.", 404);
+
+  const [application, listings, sales] = await Promise.all([
+    SellerApplication.findOne({ userId }).sort({ updatedAt: -1 }).lean(),
+    Listing.find({ sellerId: userId })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(50)
+      .populate(LISTING_POPULATE)
+      .lean(),
+    Order.find({ sellerId: userId })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(50)
+      .populate(ORDER_POPULATE)
+      .lean(),
+  ]);
+
+  const serializedSales = await serializeOrders(sales);
+  const paidSales = serializedSales.filter(
+    (order) => order.paymentStatus === "paid" && order.status !== "refunded"
+  );
+  const revenue = paidSales.reduce((sum, order) => sum + Number(order.amount || 0), 0);
+
+  let reviewer: object | null = null;
+  if (application?.reviewedBy) {
+    reviewer = await User.findById(application.reviewedBy).select("name email").lean();
+  }
+
+  res.json({
+    success: true,
+    data: {
+      seller: serializeSeller(rawSeller, application ?? null, reviewer),
+      listings: listings.map(serializeListing),
+      sales: serializedSales,
+      stats: {
+        listings: listings.length,
+        liveListings: listings.filter((doc) =>
+          ["approved", "active"].includes(String(doc.status))
+        ).length,
+        soldListings: listings.filter((doc) => doc.status === "sold").length,
+        orders: serializedSales.length,
+        paidOrders: paidSales.length,
+        revenue: Math.round(revenue * 100) / 100,
+      },
+    },
+  });
+}
+
+/** PATCH /api/admin/sellers/:userId/access - suspend, unsuspend, ban or unban a seller. */
+export async function adminUpdateSellerAccess(req: Request, res: Response) {
+  const adminId = requireUserId(req);
+  const targetId = req.params.userId;
+  if (typeof targetId !== "string" || !/^[0-9a-fA-F]{24}$/.test(targetId)) {
+    throw new AppError("Seller not found.", 404);
+  }
+  const { action } = adminSellerAccessSchema.parse(req.body);
+
+  const user = await User.findById(targetId);
+  if (!user) throw new AppError("Seller not found.", 404);
+  if (user.role === "admin") {
+    throw new AppError("Admin accounts can't be moderated as sellers.", 400);
+  }
+  if (user.role !== "seller") {
+    throw new AppError("Only seller accounts can be suspended or banned here.", 400);
+  }
+
+  let message: string;
+  if (action === "suspend") {
+    if (user.isBanned) {
+      throw new AppError("This seller is banned. Unban the account before suspending it.", 400);
+    }
+    if (user.isSuspended) {
+      throw new AppError("This seller is already suspended.", 400);
+    }
+    user.isSuspended = true;
+    message = "Seller suspended. They can still buy, but can't list or fulfil orders.";
+  } else if (action === "unsuspend") {
+    if (!user.isSuspended) {
+      throw new AppError("This seller isn't suspended.", 400);
+    }
+    user.isSuspended = false;
+    message = "Seller suspension lifted.";
+  } else if (action === "ban") {
+    if (user.isBanned) {
+      throw new AppError("This seller is already banned.", 400);
+    }
+    user.isBanned = true;
+    user.isSuspended = false;
+    message = "Seller banned. They can no longer sign in to Bechedaw.";
+  } else {
+    if (!user.isBanned) {
+      throw new AppError("This seller isn't banned.", 400);
+    }
+    user.isBanned = false;
+    message = "Seller ban lifted. They can sign in again.";
+  }
+
+  await user.save();
+
+  if (action === "suspend") {
+    await notify({
+      userId: user._id,
+      type: "seller_suspended",
+      title: "Your seller account is suspended",
+      message:
+        "An admin suspended your seller tools. You can still buy on Bechedaw; contact support for help restoring your shop.",
+      link: "/dashboard/seller",
+    });
+  } else if (action === "unsuspend" || action === "unban") {
+    await notify({
+      userId: user._id,
+      type: "seller_approved",
+      title: "Your seller account is active again",
+      message:
+        action === "unban"
+          ? "An admin lifted the ban on your account. Welcome back to Bechedaw."
+          : "An admin lifted the suspension on your seller account. You can list and sell again.",
+      link: "/dashboard/seller",
+    });
+  }
+
+  const [application, admin] = await Promise.all([
+    SellerApplication.findOne({ userId: user._id }).sort({ updatedAt: -1 }).lean(),
+    User.findById(adminId).select("name email").lean(),
+  ]);
+
+  res.json({
+    success: true,
+    message,
+    data: {
+      seller: serializeSeller(
+        user.toObject(),
+        application ?? null,
+        admin ?? null
+      ),
     },
   });
 }

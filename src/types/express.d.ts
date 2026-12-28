@@ -6,6 +6,7 @@ export interface AuthUser {
   email: string;
   role: UserRole;
   sellerStatus?: SellerStatus;
+  isSuspended?: boolean;
   profileImage?: string;
 }
 

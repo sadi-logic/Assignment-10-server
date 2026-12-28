@@ -14,3 +14,8 @@ export {
   type ISellerApplication,
   type ApplicationStatus,
 } from "./sellerApplication.model.js";
+export {
+  Notification,
+  type INotification,
+  type NotificationType,
+} from "./notification.model.js";

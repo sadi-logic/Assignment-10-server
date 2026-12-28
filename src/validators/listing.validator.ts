@@ -1,7 +1,14 @@
 import { z } from "zod";
 
 export const LISTING_CONDITIONS = ["new", "like-new", "used", "refurbished"] as const;
-export const LISTING_STATUSES = ["pending", "approved", "rejected", "sold", "active"] as const;
+export const LISTING_STATUSES = [
+  "pending",
+  "approved",
+  "rejected",
+  "sold",
+  "active",
+  "removed",
+] as const;
 
 export const objectIdSchema = z
   .string()
@@ -57,7 +64,9 @@ export const adminListingsQuerySchema = z.object({
   category: z.preprocess(emptyToUndefined, z.string().trim().max(80).optional()),
   status: z.preprocess(
     emptyToUndefined,
-    z.enum(["all", "pending", "approved", "rejected", "sold", "active"]).default("all")
+    z
+      .enum(["all", "pending", "approved", "rejected", "sold", "active", "removed"])
+      .default("all")
   ),
   featured: z.preprocess(emptyToUndefined, z.enum(["true", "false"]).optional()),
   sort: z.preprocess(emptyToUndefined, sortSchema.default("newest")),
@@ -101,7 +110,7 @@ export const updateListingSchema = createListingSchema
 
 export const moderateListingSchema = z
   .object({
-    action: z.enum(["approve", "reject", "feature", "unfeature"]),
+    action: z.enum(["approve", "reject", "feature", "unfeature", "remove"]),
     rejectionReason: z.preprocess(
       emptyToUndefined,
       z.string().trim().max(500, "Reason is too long").optional()

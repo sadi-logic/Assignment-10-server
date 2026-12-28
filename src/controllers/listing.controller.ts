@@ -13,6 +13,7 @@ import {
   PUBLIC_LISTING_STATUSES,
   serializeListing,
 } from "../services/listing.service.js";
+import { notify } from "../services/notification.service.js";
 import { AppError } from "../utils/AppError.js";
 import { escapeRegex, parseCsv } from "../utils/query.js";
 import {
@@ -57,6 +58,7 @@ async function countListingsByStatus(): Promise<Record<ListingStatus, number>> {
     rejected: 0,
     sold: 0,
     active: 0,
+    removed: 0,
   };
   for (const row of grouped) counts[row._id] = row.count;
   return counts;
@@ -203,6 +205,7 @@ export async function listMyListings(req: Request, res: Response) {
     rejected: 0,
     sold: 0,
     active: 0,
+    removed: 0,
   };
   for (const row of grouped) counts[row._id] = row.count;
 
@@ -279,6 +282,9 @@ export async function updateListing(req: Request, res: Response) {
   }
   if (listing.status === "sold") {
     throw new AppError("Sold listings can no longer be edited.", 400);
+  }
+  if (listing.status === "removed") {
+    throw new AppError("Listings removed by an admin can no longer be edited.", 400);
   }
 
   if (payload.categoryId && String(payload.categoryId) !== String(listing.categoryId)) {
@@ -386,7 +392,7 @@ export async function adminListListings(req: Request, res: Response) {
   });
 }
 
-/** PATCH /api/admin/listings/:id — approve, reject or toggle homepage feature. */
+/** PATCH /api/admin/listings/:id — approve, reject, remove or toggle homepage feature. */
 export async function moderateListing(req: Request, res: Response) {
   const id = objectIdSchema.parse(req.params.id);
   const { action, rejectionReason } = moderateListingSchema.parse(req.body);
@@ -401,6 +407,9 @@ export async function moderateListing(req: Request, res: Response) {
       if (listing.status === "sold") {
         throw new AppError("Sold listings can't be re-approved.", 400);
       }
+      if (listing.status === "removed") {
+        throw new AppError("Removed listings can't be re-approved.", 400);
+      }
       listing.status = "approved";
       listing.rejectionReason = "";
       message = "Listing approved and published.";
@@ -408,6 +417,9 @@ export async function moderateListing(req: Request, res: Response) {
     case "reject":
       if (listing.status === "sold") {
         throw new AppError("Sold listings can't be rejected.", 400);
+      }
+      if (listing.status === "removed") {
+        throw new AppError("Removed listings can't be rejected.", 400);
       }
       listing.status = "rejected";
       listing.rejectionReason = rejectionReason ?? "";
@@ -425,10 +437,47 @@ export async function moderateListing(req: Request, res: Response) {
       listing.isFeatured = false;
       message = "Listing removed from featured.";
       break;
+    case "remove":
+      if (listing.status === "removed") {
+        throw new AppError("This listing has already been removed.", 400);
+      }
+      listing.status = "removed";
+      listing.isFeatured = false;
+      listing.rejectionReason = rejectionReason ?? "Removed by an admin.";
+      message = "Listing removed from the marketplace. Order history is preserved.";
+      break;
   }
 
   await listing.save();
   await listing.populate(LISTING_POPULATE);
+
+  if (action === "approve") {
+    await notify({
+      userId: listing.sellerId,
+      type: "listing_approved",
+      title: "Your listing is live",
+      message: `"${listing.title}" was approved and is now visible to buyers.`,
+      link: `/listings/${String(listing._id)}`,
+    });
+  } else if (action === "reject") {
+    await notify({
+      userId: listing.sellerId,
+      type: "listing_rejected",
+      title: "Your listing needs changes",
+      message: rejectionReason
+        ? `"${listing.title}" was rejected: ${rejectionReason}`
+        : `"${listing.title}" was rejected. Edit it and resubmit for review.`,
+      link: `/dashboard/seller/listings/${String(listing._id)}/edit`,
+    });
+  } else if (action === "remove") {
+    await notify({
+      userId: listing.sellerId,
+      type: "listing_removed",
+      title: "Your listing was removed",
+      message: `"${listing.title}" was removed from the marketplace by an admin. Existing order history is kept.`,
+      link: "/dashboard/seller/listings",
+    });
+  }
 
   res.json({
     success: true,

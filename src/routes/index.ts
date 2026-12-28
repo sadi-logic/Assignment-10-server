@@ -1,8 +1,10 @@
 import { Router } from "express";
 import { adminRouter } from "./admin.routes.js";
+import { analyticsRouter } from "./analytics.routes.js";
 import { assistantRouter } from "./assistant.routes.js";
 import { categoryRouter } from "./category.routes.js";
 import { listingRouter } from "./listing.routes.js";
+import { notificationRouter } from "./notification.routes.js";
 import { orderRouter } from "./order.routes.js";
 import { paymentRouter } from "./payment.routes.js";
 import { profileRouter } from "./profile.routes.js";
@@ -11,12 +13,15 @@ import { sellerRouter } from "./seller.routes.js";
 import { sellerOrderRouter } from "./seller-order.routes.js";
 import { sellerPublicRouter } from "./seller-public.routes.js";
 import { sellerReviewRouter } from "./seller-review.routes.js";
+import { wishlistRouter } from "./wishlist.routes.js";
 
 export const apiRouter = Router();
 
+apiRouter.use("/analytics", analyticsRouter);
 apiRouter.use("/assistant", assistantRouter);
 apiRouter.use("/categories", categoryRouter);
 apiRouter.use("/listings", listingRouter);
+apiRouter.use("/notifications", notificationRouter);
 apiRouter.use("/orders", orderRouter);
 apiRouter.use("/payments", paymentRouter);
 apiRouter.use("/reviews", reviewRouter);
@@ -25,4 +30,5 @@ apiRouter.use("/seller/orders", sellerOrderRouter);
 apiRouter.use("/seller/reviews", sellerReviewRouter);
 apiRouter.use("/seller-applications", sellerRouter);
 apiRouter.use("/profile", profileRouter);
+apiRouter.use("/wishlist", wishlistRouter);
 apiRouter.use("/admin", adminRouter);

@@ -16,6 +16,7 @@ export interface IUser extends Document {
   businessName?: string;
   businessDescription?: string;
   isBanned: boolean;
+  isSuspended: boolean;
   wishlist: Types.ObjectId[];
   emailVerified?: boolean;
   createdAt: Date;
@@ -49,6 +50,7 @@ const userSchema = new Schema<IUser>(
     businessName: { type: String, default: "" },
     businessDescription: { type: String, default: "" },
     isBanned: { type: Boolean, default: false },
+    isSuspended: { type: Boolean, default: false },
     wishlist: [{ type: Schema.Types.ObjectId, ref: "Listing", default: [] }],
     emailVerified: { type: Boolean, default: false },
   },

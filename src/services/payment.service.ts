@@ -10,8 +10,10 @@ import {
   Listing,
   Order,
   Payment,
+  User,
   type IOrder,
 } from "../models/index.js";
+import { notify } from "./notification.service.js";
 import { AppError } from "../utils/AppError.js";
 
 export interface CheckoutListingInput {
@@ -381,6 +383,27 @@ export async function confirmPaidCheckoutSession(
 
   await recordPaidPayment(order, session);
   await releaseCompetingOrders(order);
+
+  const buyer = await User.findById(order.buyerId).select("name").lean();
+  const buyerName = buyer?.name || "A buyer";
+  const listingTitle = claimed.title || "your listing";
+
+  await Promise.all([
+    notify({
+      userId: order.sellerId,
+      type: "new_order",
+      title: "You have a new paid order",
+      message: `${buyerName} paid for "${listingTitle}". Pack it and mark it shipped from My Sales.`,
+      link: "/dashboard/seller/sales",
+    }),
+    notify({
+      userId: order.buyerId,
+      type: "payment_success",
+      title: "Payment confirmed",
+      message: `Your payment for "${listingTitle}" was successful. The seller will ship it soon.`,
+      link: `/dashboard/user/orders/${orderId}`,
+    }),
+  ]);
 
   return { outcome: "confirmed", orderId };
 }

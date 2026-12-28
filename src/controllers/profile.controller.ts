@@ -52,10 +52,22 @@ export async function updateProfile(req: Request, res: Response) {
   const user = await User.findById(userId);
   if (!user) throw new AppError("Account no longer exists.", 404);
 
+  const wantsBusinessFields =
+    payload.businessName !== undefined || payload.businessDescription !== undefined;
+  if (wantsBusinessFields && user.role !== "seller") {
+    throw new AppError("Only seller accounts can update business details.", 403);
+  }
+
   user.name = payload.name;
   if (payload.phone !== undefined) user.phone = payload.phone;
   if (payload.address !== undefined) user.address = payload.address;
   if (payload.profileImage !== undefined) user.profileImage = payload.profileImage;
+  if (user.role === "seller") {
+    if (payload.businessName !== undefined) user.businessName = payload.businessName;
+    if (payload.businessDescription !== undefined) {
+      user.businessDescription = payload.businessDescription;
+    }
+  }
   await user.save();
 
   const saved = await User.findById(userId).select(PROFILE_FIELDS).lean();

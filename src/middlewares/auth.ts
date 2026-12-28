@@ -51,7 +51,7 @@ export const authenticate = asyncHandler(
     }
 
     const user = await User.findById(userId).select(
-      "name email role sellerStatus isBanned profileImage"
+      "name email role sellerStatus isBanned isSuspended profileImage"
     );
 
     if (!user) {
@@ -68,6 +68,7 @@ export const authenticate = asyncHandler(
       email: user.email,
       role: user.role,
       sellerStatus: user.sellerStatus,
+      isSuspended: Boolean(user.isSuspended),
       profileImage: user.profileImage,
     };
 
@@ -94,6 +95,14 @@ export const requireRole =
 export const requireApprovedSeller = (req: Request, _res: Response, next: NextFunction) => {
   if (!req.user) {
     return next(new AppError("Authentication required. Please log in.", 401));
+  }
+  if (req.user.isSuspended) {
+    return next(
+      new AppError(
+        "Your seller account is suspended. Contact support for help restoring it.",
+        403
+      )
+    );
   }
   if (req.user.role !== "seller" || req.user.sellerStatus !== "approved") {
     return next(

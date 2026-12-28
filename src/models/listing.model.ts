@@ -1,7 +1,13 @@
 import { Schema, model, type Document, type Types } from "mongoose";
 
 export type ListingCondition = "new" | "like-new" | "used" | "refurbished";
-export type ListingStatus = "pending" | "approved" | "rejected" | "sold" | "active";
+export type ListingStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "sold"
+  | "active"
+  | "removed";
 
 export interface IListing extends Document {
   _id: Types.ObjectId;
@@ -37,7 +43,7 @@ const listingSchema = new Schema<IListing>(
     sellerId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
     status: {
       type: String,
-      enum: ["pending", "approved", "rejected", "sold", "active"],
+      enum: ["pending", "approved", "rejected", "sold", "active", "removed"],
       default: "pending",
       index: true,
     },

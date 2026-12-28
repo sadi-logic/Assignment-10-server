@@ -8,7 +8,12 @@ import {
   serializeReview,
 } from "../services/review.service.js";
 import { AppError } from "../utils/AppError.js";
+import { escapeRegex } from "../utils/query.js";
 import { objectIdSchema } from "../validators/listing.validator.js";
+import {
+  adminReviewsQuerySchema,
+  adminIdParamsSchema,
+} from "../validators/admin.validator.js";
 import {
   createReviewSchema,
   reviewListQuerySchema,
@@ -152,5 +157,194 @@ export async function listMySellerReviews(req: Request, res: Response) {
       summary: page.summary,
       pagination: page.pagination,
     },
+  });
+}
+
+/** GET /api/reviews/mine - reviews written by the signed-in member. */
+export async function listMyReviews(req: Request, res: Response) {
+  const userId = requireUserId(req);
+  const query = reviewListQuerySchema.parse(req.query);
+
+  const page = await findReviewsPage(
+    { reviewerId: new Types.ObjectId(userId) },
+    query.page,
+    query.limit,
+    { withListing: true }
+  );
+
+  res.json({
+    success: true,
+    data: {
+      reviews: page.reviews,
+      summary: page.summary,
+      pagination: page.pagination,
+    },
+  });
+}
+
+/**
+ * GET /api/reviews/testimonials - public, real high-rated reviews used on the
+ * homepage. Uses an aggregation pipeline so only populated buyer/listing
+ * snapshots leave the database.
+ */
+export async function listTestimonials(_req: Request, res: Response) {
+  const rows = await Review.aggregate([
+    { $match: { rating: { $gte: 4 }, comment: { $ne: "" } } },
+    { $sort: { rating: -1, createdAt: -1, _id: -1 } },
+    { $limit: 6 },
+    {
+      $lookup: {
+        from: "users",
+        localField: "reviewerId",
+        foreignField: "_id",
+        as: "reviewer",
+      },
+    },
+    { $unwind: { path: "$reviewer", preserveNullAndEmptyArrays: true } },
+    {
+      $lookup: {
+        from: "listings",
+        localField: "listingId",
+        foreignField: "_id",
+        as: "listing",
+      },
+    },
+    { $unwind: { path: "$listing", preserveNullAndEmptyArrays: true } },
+    {
+      $project: {
+        _id: 0,
+        id: { $toString: "$_id" },
+        rating: 1,
+        comment: 1,
+        createdAt: 1,
+        reviewer: {
+          id: { $toString: { $ifNull: ["$reviewer._id", ""] } },
+          name: { $ifNull: ["$reviewer.name", "Bechedaw buyer"] },
+          image: {
+            $ifNull: [
+              "$reviewer.profileImage",
+              { $ifNull: ["$reviewer.image", ""] },
+            ],
+          },
+        },
+        listing: {
+          id: { $toString: "$listingId" },
+          title: { $ifNull: ["$listing.title", "Bechedaw listing"] },
+          image: { $ifNull: [{ $arrayElemAt: ["$listing.images", 0] }, ""] },
+        },
+      },
+    },
+  ]);
+
+  res.json({
+    success: true,
+    data: { testimonials: rows },
+  });
+}
+
+/** GET /api/admin/reviews - every review for moderation, with search. */
+export async function adminListReviews(req: Request, res: Response) {
+  const query = adminReviewsQuerySchema.parse(req.query);
+  const skip = (query.page - 1) * query.limit;
+
+  const searchMatch = query.search
+    ? [
+        {
+          $match: {
+            $or: [
+              { comment: { $regex: escapeRegex(query.search), $options: "i" } },
+              { "reviewer.name": { $regex: escapeRegex(query.search), $options: "i" } },
+              { "reviewer.email": { $regex: escapeRegex(query.search), $options: "i" } },
+              { "listing.title": { $regex: escapeRegex(query.search), $options: "i" } },
+            ],
+          },
+        },
+      ]
+    : [];
+
+  const [facet] = await Review.aggregate([
+    {
+      $lookup: {
+        from: "users",
+        localField: "reviewerId",
+        foreignField: "_id",
+        as: "reviewer",
+      },
+    },
+    { $unwind: { path: "$reviewer", preserveNullAndEmptyArrays: true } },
+    {
+      $lookup: {
+        from: "listings",
+        localField: "listingId",
+        foreignField: "_id",
+        as: "listing",
+      },
+    },
+    { $unwind: { path: "$listing", preserveNullAndEmptyArrays: true } },
+    ...searchMatch,
+    {
+      $facet: {
+        metadata: [{ $count: "total" }],
+        reviews: [
+          { $sort: { createdAt: -1, _id: -1 } },
+          { $skip: skip },
+          { $limit: query.limit },
+          {
+            $project: {
+              _id: 0,
+              id: { $toString: "$_id" },
+              orderId: { $toString: "$orderId" },
+              rating: 1,
+              comment: 1,
+              createdAt: 1,
+              reviewer: {
+                id: { $toString: { $ifNull: ["$reviewer._id", ""] } },
+                name: { $ifNull: ["$reviewer.name", "Bechedaw buyer"] },
+                email: { $ifNull: ["$reviewer.email", ""] },
+                image: {
+                  $ifNull: [
+                    "$reviewer.profileImage",
+                    { $ifNull: ["$reviewer.image", ""] },
+                  ],
+                },
+              },
+              listing: {
+                id: { $toString: "$listingId" },
+                title: { $ifNull: ["$listing.title", "Listing removed"] },
+                image: { $ifNull: [{ $arrayElemAt: ["$listing.images", 0] }, ""] },
+                status: { $ifNull: ["$listing.status", "removed"] },
+              },
+            },
+          },
+        ],
+      },
+    },
+  ]);
+
+  const total = Number(facet?.metadata?.[0]?.total) || 0;
+  res.json({
+    success: true,
+    data: {
+      reviews: facet?.reviews ?? [],
+      pagination: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: Math.ceil(total / query.limit),
+      },
+    },
+  });
+}
+
+/** DELETE /api/admin/reviews/:id - remove an abusive review. */
+export async function adminDeleteReview(req: Request, res: Response) {
+  const { id } = adminIdParamsSchema.parse(req.params);
+  const deleted = await Review.findByIdAndDelete(id).lean();
+  if (!deleted) throw new AppError("Review not found.", 404);
+
+  res.json({
+    success: true,
+    message: "Review removed from the marketplace.",
+    data: { id },
   });
 }

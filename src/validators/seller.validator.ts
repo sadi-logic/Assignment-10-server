@@ -105,4 +105,15 @@ export const updateProfileSchema = z.object({
       "Photo must be a valid http(s) image URL"
     )
     .optional(),
+  businessName: z
+    .string()
+    .trim()
+    .min(2, "Business name must be at least 2 characters")
+    .max(80, "Business name can be at most 80 characters")
+    .optional(),
+  businessDescription: z
+    .string()
+    .trim()
+    .max(600, "Business description can be at most 600 characters")
+    .optional(),
 });

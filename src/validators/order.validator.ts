@@ -71,17 +71,42 @@ export const sellerOrdersQuerySchema = z.object({
   limit: limitSchema,
 });
 
-/** GET /api/admin/orders - marketplace-wide order oversight. */
-export const adminOrdersQuerySchema = z.object({
-  search: searchSchema,
-  status: statusFilterSchema,
-  paymentStatus: z.preprocess(
-    emptyToUndefined,
-    z.enum(["all", ...PAYMENT_STATUSES]).default("all")
-  ),
-  page: pageSchema,
-  limit: limitSchema,
-});
+const optionalDateSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .trim()
+    .refine((value) => !Number.isNaN(Date.parse(value)), "Enter a valid date")
+    .optional()
+);
+
+/** GET /api/admin/orders - marketplace-wide order oversight with date range. */
+export const adminOrdersQuerySchema = z
+  .object({
+    search: searchSchema,
+    status: statusFilterSchema,
+    paymentStatus: z.preprocess(
+      emptyToUndefined,
+      z.enum(["all", ...PAYMENT_STATUSES]).default("all")
+    ),
+    from: optionalDateSchema,
+    to: optionalDateSchema,
+    page: pageSchema,
+    limit: limitSchema,
+  })
+  .superRefine((value, ctx) => {
+    if (value.from && value.to) {
+      const from = Date.parse(value.from);
+      const to = Date.parse(value.to);
+      if (!Number.isNaN(from) && !Number.isNaN(to) && from > to) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["from"],
+          message: "The start date must be before the end date.",
+        });
+      }
+    }
+  });
 
 /** PATCH /api/seller/orders/:id - fulfilment steps after payment is confirmed. */
 export const updateSellerOrderSchema = z.discriminatedUnion("action", [

@@ -1,9 +1,9 @@
 import type { Request, Response } from "express";
-import { Types } from "mongoose";
+import { Types, type PipelineStage } from "mongoose";
 import type Stripe from "stripe";
 import { env } from "../config/env.js";
 import { getStripe } from "../lib/stripe.js";
-import { Order } from "../models/index.js";
+import { Order, Payment } from "../models/index.js";
 import { loadOrderView } from "../services/order.service.js";
 import {
   confirmPaidCheckoutSession,
@@ -11,6 +11,7 @@ import {
   handleFailedCheckoutSession,
 } from "../services/payment.service.js";
 import { AppError } from "../utils/AppError.js";
+import { paymentsHistoryQuerySchema } from "../validators/admin.validator.js";
 import { confirmSessionSchema } from "../validators/order.validator.js";
 
 /**
@@ -145,4 +146,179 @@ export async function confirmCheckoutPayment(req: Request, res: Response) {
       outcome: result.outcome,
     },
   });
+}
+
+interface PaymentHistoryOptions {
+  ownerField: "buyerId" | "sellerId";
+  ownerId: Types.ObjectId;
+}
+
+/** Shared aggregation for buyer/seller payment history with order + user joins. */
+async function paymentHistory(options: PaymentHistoryOptions, query: {
+  status: string;
+  page: number;
+  limit: number;
+}) {
+  const { ownerField, ownerId } = options;
+  const skip = (query.page - 1) * query.limit;
+
+  const matchStages: PipelineStage[] = [
+    {
+      $lookup: {
+        from: "orders",
+        localField: "orderId",
+        foreignField: "_id",
+        as: "order",
+      },
+    },
+    { $unwind: "$order" },
+    { $match: { [`order.${ownerField}`]: ownerId } },
+  ];
+  if (query.status !== "all") {
+    matchStages.push({ $match: { status: query.status } });
+  }
+
+  const pipeline: PipelineStage[] = [
+      ...matchStages,
+      {
+        $lookup: {
+          from: "users",
+          localField: "order.sellerId",
+          foreignField: "_id",
+          as: "seller",
+        },
+      },
+      { $unwind: { path: "$seller", preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: "users",
+          localField: "order.buyerId",
+          foreignField: "_id",
+          as: "buyer",
+        },
+      },
+      { $unwind: { path: "$buyer", preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: "listings",
+          localField: "order.listingId",
+          foreignField: "_id",
+          as: "listing",
+        },
+      },
+      { $unwind: { path: "$listing", preserveNullAndEmptyArrays: true } },
+      { $sort: { createdAt: -1, _id: -1 } },
+      {
+        $facet: {
+          summary: [
+            {
+              $group: {
+                _id: null,
+                totalTransactions: { $sum: 1 },
+                totalPaid: {
+                  $sum: { $cond: [{ $eq: ["$status", "paid"] }, "$amount", 0] },
+                },
+                paidCount: {
+                  $sum: { $cond: [{ $eq: ["$status", "paid"] }, 1, 0] },
+                },
+                refundedAmount: {
+                  $sum: { $cond: [{ $eq: ["$status", "refunded"] }, "$amount", 0] },
+                },
+              },
+            },
+            {
+              $project: {
+                _id: 0,
+                totalTransactions: 1,
+                totalPaid: 1,
+                paidCount: 1,
+                refundedAmount: 1,
+              },
+            },
+          ],
+          metadata: [{ $count: "total" }],
+          payments: [
+            { $skip: skip },
+            { $limit: query.limit },
+            {
+              $project: {
+                _id: 0,
+                id: { $toString: "$_id" },
+                transactionId: 1,
+                amount: 1,
+                method: { $ifNull: ["$method", "card"] },
+                status: 1,
+                createdAt: 1,
+                orderId: { $toString: "$order._id" },
+                orderStatus: "$order.status",
+                orderPaymentStatus: "$order.paymentStatus",
+                shippingAddress: "$order.shippingAddress",
+                listingTitle: { $ifNull: ["$listing.title", "Bechedaw order"] },
+                listingImage: { $ifNull: [{ $arrayElemAt: ["$listing.images", 0] }, ""] },
+                sellerName: { $ifNull: ["$seller.name", "Bechedaw seller"] },
+                sellerBusinessName: { $ifNull: ["$seller.businessName", ""] },
+                sellerEmail: { $ifNull: ["$seller.email", ""] },
+                buyerName: { $ifNull: ["$buyer.name", "Bechedaw buyer"] },
+                buyerEmail: { $ifNull: ["$buyer.email", ""] },
+              },
+            },
+          ],
+        },
+      },
+  ];
+  const [facet] = await Payment.aggregate(pipeline);
+
+  const summary = facet?.summary?.[0] ?? {};
+  const total = Number(facet?.metadata?.[0]?.total) || 0;
+  const payments = facet?.payments ?? [];
+
+  return {
+    payments,
+    summary: {
+      totalTransactions: Number(summary.totalTransactions) || 0,
+      totalPaid: Math.round((Number(summary.totalPaid) || 0) * 100) / 100,
+      paidCount: Number(summary.paidCount) || 0,
+      refundedAmount: Math.round((Number(summary.refundedAmount) || 0) * 100) / 100,
+    },
+    pagination: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages: Math.ceil(total / query.limit),
+    },
+  };
+}
+
+/** GET /api/payments/mine - the signed-in buyer's payment history. */
+export async function listMyPayments(req: Request, res: Response) {
+  const user = req.user;
+  if (!user) throw new AppError("Authentication required. Please log in.", 401);
+  const query = paymentsHistoryQuerySchema.parse(req.query);
+
+  const data = await paymentHistory(
+    {
+      ownerField: "buyerId",
+      ownerId: new Types.ObjectId(user.id),
+    },
+    query
+  );
+
+  res.json({ success: true, data });
+}
+
+/** GET /api/payments/seller - incoming payments for the signed-in seller. */
+export async function listSellerPayments(req: Request, res: Response) {
+  const user = req.user;
+  if (!user) throw new AppError("Authentication required. Please log in.", 401);
+  const query = paymentsHistoryQuerySchema.parse(req.query);
+
+  const data = await paymentHistory(
+    {
+      ownerField: "sellerId",
+      ownerId: new Types.ObjectId(user.id),
+    },
+    query
+  );
+
+  res.json({ success: true, data });
 }

@@ -57,6 +57,12 @@ export const buyerOrdersQuerySchema = z.object({
   limit: limitSchema,
 });
 
+/** Route params for order-scoped actions. */
+export const orderIdParamsSchema = z.object({ id: objectIdSchema });
+
+/** PATCH /api/orders/:id/deliver - no body fields are accepted. */
+export const buyerDeliverSchema = z.object({}).strict();
+
 /** GET /api/seller/orders - incoming orders for a seller's listings. */
 export const sellerOrdersQuerySchema = z.object({
   search: searchSchema,

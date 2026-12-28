@@ -15,8 +15,10 @@ import {
 import { AppError } from "../utils/AppError.js";
 import { objectIdSchema } from "../validators/listing.validator.js";
 import {
+  buyerDeliverSchema,
   buyerOrdersQuerySchema,
   createOrderSchema,
+  orderIdParamsSchema,
 } from "../validators/order.validator.js";
 
 function requireUserId(req: Request): string {
@@ -179,6 +181,45 @@ export async function getMyOrder(req: Request, res: Response) {
 
   const [order] = await serializeOrders([raw]);
   res.json({ success: true, data: { order } });
+}
+
+/**
+ * PATCH /api/orders/:id/deliver - buyer confirms receipt of a shipped, paid
+ * order. Only the buyer's own order can be updated, and only from `shipped`.
+ */
+export async function markMyOrderDelivered(req: Request, res: Response) {
+  const userId = requireUserId(req);
+  const { id } = orderIdParamsSchema.parse(req.params);
+  buyerDeliverSchema.parse(req.body ?? {});
+
+  const order = await Order.findOne({
+    _id: id,
+    buyerId: new Types.ObjectId(userId),
+  });
+  if (!order) throw new AppError("Order not found.", 404);
+
+  if (order.paymentStatus !== "paid") {
+    throw new AppError("Only paid orders can be marked as delivered.", 400);
+  }
+  if (order.status === "delivered") {
+    throw new AppError("This order is already marked as delivered.", 400);
+  }
+  if (order.status !== "shipped") {
+    throw new AppError(
+      "You can mark this order as delivered once the seller has shipped it.",
+      400
+    );
+  }
+
+  order.status = "delivered";
+  order.deliveredAt = new Date();
+  await order.save();
+
+  res.json({
+    success: true,
+    message: "Order marked as delivered. You can now leave a review.",
+    data: { order: await loadOrderView(order._id) },
+  });
 }
 
 /** POST /api/orders/:id/cancel - buyer cancels an unpaid order before paying. */

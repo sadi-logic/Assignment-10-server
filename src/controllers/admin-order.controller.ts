@@ -14,13 +14,31 @@ import { AppError } from "../utils/AppError.js";
 import { objectIdSchema } from "../validators/listing.validator.js";
 import { adminOrdersQuerySchema } from "../validators/order.validator.js";
 
-/** GET /api/admin/orders - every order with filters, search and paid volume. */
+function parseCreatedAtRange(from?: string, to?: string): Record<string, Date> | null {
+  const range: Record<string, Date> = {};
+  if (from) {
+    const start = new Date(from);
+    if (!Number.isNaN(start.getTime())) range.$gte = start;
+  }
+  if (to) {
+    const end = new Date(to);
+    if (!Number.isNaN(end.getTime())) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to)) end.setUTCHours(23, 59, 59, 999);
+      range.$lte = end;
+    }
+  }
+  return Object.keys(range).length > 0 ? range : null;
+}
+
+/** GET /api/admin/orders - every order with filters, search, date range and paid volume. */
 export async function adminListOrders(req: Request, res: Response) {
   const query = adminOrdersQuerySchema.parse(req.query);
 
   const filter: QueryFilter<IOrder> = {};
   if (query.status !== "all") filter.status = query.status;
   if (query.paymentStatus !== "all") filter.paymentStatus = query.paymentStatus;
+  const createdAt = parseCreatedAtRange(query.from, query.to);
+  if (createdAt) filter.createdAt = createdAt;
   if (query.search) Object.assign(filter, await buildOrderSearchFilter(query.search));
 
   const skip = (query.page - 1) * query.limit;

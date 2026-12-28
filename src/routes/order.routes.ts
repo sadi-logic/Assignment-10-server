@@ -10,10 +10,10 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 
 export const orderRouter = Router();
 
-/** Checkout and order history are for buyer accounts only. */
-const buyerOnly = [authenticate, requireRole("user")];
+/** Checkout and order history are for buyers; sellers can buy from other shops too. */
+const buyerAccess = [authenticate, requireRole("user", "seller")];
 
-orderRouter.post("/", ...buyerOnly, asyncHandler(createOrderCheckout));
-orderRouter.get("/", ...buyerOnly, asyncHandler(listMyOrders));
-orderRouter.post("/:id/cancel", ...buyerOnly, asyncHandler(cancelMyOrder));
-orderRouter.get("/:id", ...buyerOnly, asyncHandler(getMyOrder));
+orderRouter.post("/", ...buyerAccess, asyncHandler(createOrderCheckout));
+orderRouter.get("/", ...buyerAccess, asyncHandler(listMyOrders));
+orderRouter.post("/:id/cancel", ...buyerAccess, asyncHandler(cancelMyOrder));
+orderRouter.get("/:id", ...buyerAccess, asyncHandler(getMyOrder));

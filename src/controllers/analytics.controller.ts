@@ -416,6 +416,8 @@ export async function getAdminAnalytics(_req: Request, res: Response) {
   const paidNotRefunded = {
     $and: [{ $eq: ["$paymentStatus", "paid"] }, { $ne: ["$status", "refunded"] }],
   };
+  // `$match` uses the query language, so the paid + not-refunded filter needs query syntax.
+  const paidNotRefundedQuery = { paymentStatus: "paid", status: { $ne: "refunded" } };
 
   const [userFacets, listingFacets, orderFacets, appFacets, topSellerRows, paymentFacets] =
     await Promise.all([
@@ -506,7 +508,7 @@ export async function getAdminAnalytics(_req: Request, res: Response) {
               { $project: { _id: 0, status: "$_id", count: 1 } },
             ],
             totals: [
-              { $match: paidNotRefunded },
+              { $match: paidNotRefundedQuery },
               {
                 $group: {
                   _id: null,
@@ -613,7 +615,7 @@ export async function getAdminAnalytics(_req: Request, res: Response) {
         },
       ]),
       Order.aggregate([
-        { $match: paidNotRefunded },
+        { $match: paidNotRefundedQuery },
         { $group: { _id: "$sellerId", revenue: { $sum: "$amount" }, sales: { $sum: 1 } } },
         { $sort: { revenue: -1, sales: -1 } },
         { $limit: 6 },

@@ -14,6 +14,13 @@ import {
 import { LISTING_POPULATE, serializeListing } from "../services/listing.service.js";
 import { notify } from "../services/notification.service.js";
 import { ORDER_POPULATE, serializeOrders } from "../services/order.service.js";
+import {
+  DOCUMENT_LABEL,
+  DOCUMENT_REF_PREFIX,
+  createDocumentDownloadUrl,
+  destroyPrivateDocument,
+  isOwnedDocumentReference,
+} from "../services/upload.service.js";
 import { AppError } from "../utils/AppError.js";
 import { escapeRegex } from "../utils/query.js";
 import { adminSellerAccessSchema } from "../validators/admin.validator.js";
@@ -40,7 +47,17 @@ function asRecord(raw: object): RawDoc {
 
 function serializeApplication(raw: object): RawDoc {
   const { __v: _version, _id, userId, ...rest } = asRecord(raw);
-  return { ...rest, id: String(_id), userId: String(userId) };
+  const stored = typeof rest.nidOrDocument === "string" ? rest.nidOrDocument : "";
+  const documentUploaded = stored.startsWith(DOCUMENT_REF_PREFIX);
+  return {
+    ...rest,
+    // The private Cloudinary reference never leaves the server; uploaded
+    // documents are only reachable via the admin signed-link endpoint.
+    nidOrDocument: documentUploaded ? DOCUMENT_LABEL : stored,
+    documentUploaded,
+    id: String(_id),
+    userId: String(userId),
+  };
 }
 
 function serializeSeller(raw: object, application: object | null, admin?: object | null) {
@@ -128,13 +145,43 @@ export async function submitMyApplication(req: Request, res: Response) {
   const wasRejected =
     existing?.status === "rejected" || user.sellerStatus === "rejected";
 
+  const existingDoc =
+    typeof existing?.nidOrDocument === "string" ? existing.nidOrDocument : "";
+  const requestedDoc = (payload.nidOrDocument ?? "").trim();
+  let documentRef: string;
+
+  if (!requestedDoc) {
+    // Re-applying without choosing a new file keeps the uploaded document on file.
+    if (existingDoc.startsWith(DOCUMENT_REF_PREFIX)) {
+      documentRef = existingDoc;
+    } else {
+      throw new AppError("Upload a photo or scan of your NID or business document.", 400);
+    }
+  } else if (requestedDoc.startsWith(DOCUMENT_REF_PREFIX)) {
+    if (!isOwnedDocumentReference(requestedDoc, userId)) {
+      throw new AppError(
+        "That document upload could not be verified. Please upload the file again.",
+        400
+      );
+    }
+    documentRef = requestedDoc;
+  } else {
+    // Legacy text reference (NID number or link) is still accepted.
+    documentRef = requestedDoc;
+  }
+
+  const replacedDoc =
+    existingDoc.startsWith(DOCUMENT_REF_PREFIX) && existingDoc !== documentRef
+      ? existingDoc
+      : "";
+
   let application;
   let created = false;
 
   if (existing) {
     existing.businessName = payload.businessName;
     existing.businessDescription = payload.businessDescription;
-    existing.nidOrDocument = payload.nidOrDocument;
+    existing.nidOrDocument = documentRef;
     existing.status = "pending";
     existing.rejectionReason = "";
     existing.reviewedBy = undefined;
@@ -145,10 +192,15 @@ export async function submitMyApplication(req: Request, res: Response) {
     application = await SellerApplication.create({
       userId: objectId,
       ...payload,
+      nidOrDocument: documentRef,
       status: "pending",
       rejectionReason: "",
     });
     created = true;
+  }
+
+  if (replacedDoc) {
+    await destroyPrivateDocument(replacedDoc);
   }
 
   // Buyers become pending sellers; rejected/pending sellers return to review.
@@ -513,6 +565,43 @@ export async function adminGetSellerDetail(req: Request, res: Response) {
         revenue: Math.round(revenue * 100) / 100,
       },
     },
+  });
+}
+
+/**
+ * GET /api/admin/sellers/:userId/document - returns a short-lived (5 min)
+ * signed Cloudinary download link for the seller's uploaded NID / business
+ * document. Legacy text references have no file and return 404.
+ */
+export async function adminGetSellerDocument(req: Request, res: Response) {
+  const targetId = req.params.userId;
+  if (typeof targetId !== "string" || !/^[0-9a-fA-F]{24}$/.test(targetId)) {
+    throw new AppError("Seller not found.", 404);
+  }
+  const userId = new Types.ObjectId(targetId);
+
+  const seller = await User.findOne({ _id: userId, role: "seller" }).select("_id").lean();
+  if (!seller) throw new AppError("Seller not found.", 404);
+
+  const application = await SellerApplication.findOne({ userId })
+    .sort({ updatedAt: -1 })
+    .select("nidOrDocument")
+    .lean();
+  const stored =
+    typeof application?.nidOrDocument === "string" ? application.nidOrDocument : "";
+  if (!stored.startsWith(DOCUMENT_REF_PREFIX)) {
+    throw new AppError("No uploaded document is on file for this seller.", 404);
+  }
+
+  const document = createDocumentDownloadUrl(stored);
+  if (!document) {
+    throw new AppError("The stored document reference is invalid.", 400);
+  }
+
+  res.setHeader("Cache-Control", "no-store");
+  res.json({
+    success: true,
+    data: { document },
   });
 }
 

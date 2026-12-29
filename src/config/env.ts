@@ -12,6 +12,9 @@ const envSchema = z.object({
   STRIPE_SECRET_KEY: z.string().optional().default(""),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(""),
   GEMINI_API_KEY: z.string().optional().default(""),
+  CLOUDINARY_CLOUD_NAME: z.string().trim().optional().default(""),
+  CLOUDINARY_API_KEY: z.string().trim().optional().default(""),
+  CLOUDINARY_API_SECRET: z.string().trim().optional().default(""),
   GEMINI_MODEL: z.preprocess(
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().trim().optional().default("gemini-3.5-flash-lite")

@@ -13,6 +13,7 @@ import { sellerRouter } from "./seller.routes.js";
 import { sellerOrderRouter } from "./seller-order.routes.js";
 import { sellerPublicRouter } from "./seller-public.routes.js";
 import { sellerReviewRouter } from "./seller-review.routes.js";
+import { uploadRouter } from "./upload.routes.js";
 import { wishlistRouter } from "./wishlist.routes.js";
 
 export const apiRouter = Router();
@@ -30,5 +31,6 @@ apiRouter.use("/seller/orders", sellerOrderRouter);
 apiRouter.use("/seller/reviews", sellerReviewRouter);
 apiRouter.use("/seller-applications", sellerRouter);
 apiRouter.use("/profile", profileRouter);
+apiRouter.use("/uploads", uploadRouter);
 apiRouter.use("/wishlist", wishlistRouter);
 apiRouter.use("/admin", adminRouter);

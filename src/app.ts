@@ -8,6 +8,11 @@ import { apiRouter } from "./routes/index.js";
 export function createApp() {
   const app = express();
 
+  // Behind Vercel's (or any single reverse proxy's) edge, trust the
+  // X-Forwarded-For header so req.ip - used by the assistant rate limiter -
+  // resolves to the real visitor instead of the proxy address.
+  app.set("trust proxy", 1);
+
   app.use(
     cors({
       origin: env.CLIENT_URL.split(",").map((origin) => origin.trim()),
@@ -41,6 +46,7 @@ export function createApp() {
         sellerReviews: "/api/seller/reviews",
         sellerApplications: "/api/seller-applications/me",
         profile: "/api/profile",
+        uploads: "/api/uploads/avatar",
         adminOrders: "/api/admin/orders",
         admin: "/api/admin/stats",
       },

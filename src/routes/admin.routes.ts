@@ -19,6 +19,7 @@ import {
 } from "../controllers/admin-user.controller.js";
 import {
   adminGetSellerDetail,
+  adminGetSellerDocument,
   adminGetStats,
   adminListSellers,
   adminModerateSeller,
@@ -40,6 +41,11 @@ adminRouter.get("/listings", ...adminOnly, asyncHandler(adminListListings));
 adminRouter.patch("/listings/:id", ...adminOnly, asyncHandler(moderateListing));
 
 adminRouter.get("/sellers", ...adminOnly, asyncHandler(adminListSellers));
+adminRouter.get(
+  "/sellers/:userId/document",
+  ...adminOnly,
+  asyncHandler(adminGetSellerDocument)
+);
 adminRouter.get("/sellers/:userId", ...adminOnly, asyncHandler(adminGetSellerDetail));
 adminRouter.patch("/sellers/:userId", ...adminOnly, asyncHandler(adminModerateSeller));
 adminRouter.patch(

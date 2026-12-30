@@ -1,3 +1,4 @@
+/// <reference path="../src/types/express.d.ts" />
 import type { IncomingMessage, ServerResponse } from "node:http";
 import mongoose from "mongoose";
 import { createApp } from "../src/app.js";

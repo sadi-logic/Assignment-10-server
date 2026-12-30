@@ -1,6 +1,9 @@
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import express from "express";
+// Pulls the global Express.Request augmentation into builds that start from
+// an entrypoint TypeScript program with a restricted file list (e.g. Vercel).
+import type {} from "./types/express.js";
 import { env } from "./config/env.js";
 import { errorHandler, notFoundHandler } from "./middlewares/errorHandler.js";
 import { apiRouter } from "./routes/index.js";

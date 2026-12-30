@@ -42,10 +42,10 @@ export async function uploadListingPhoto(req: Request, res: Response) {
 }
 
 /**
- * POST /api/uploads/document - a buyer / seller uploads their NID or business
- * document as a private (authenticated) asset and receives an opaque reference
- * (`cld:doc:...`) to submit with their seller application. The file itself is
- * never publicly reachable; only admins can request a short-lived signed link.
+ * POST /api/uploads/document - a buyer / seller stores their NID or business
+ * document privately in MongoDB and receives an opaque reference
+ * (`db:doc:...`) to submit with their seller application. The file itself is
+ * never publicly reachable; only admins can read it through the API.
  */
 export async function uploadVerificationDocument(req: Request, res: Response) {
   const userId = requireUserId(req);

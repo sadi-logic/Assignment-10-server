@@ -15,6 +15,10 @@ export {
   type ApplicationStatus,
 } from "./sellerApplication.model.js";
 export {
+  SellerDocument,
+  type ISellerDocument,
+} from "./sellerDocument.model.js";
+export {
   Notification,
   type INotification,
   type NotificationType,

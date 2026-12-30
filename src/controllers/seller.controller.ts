@@ -17,9 +17,11 @@ import { ORDER_POPULATE, serializeOrders } from "../services/order.service.js";
 import {
   DOCUMENT_LABEL,
   DOCUMENT_REF_PREFIX,
-  createDocumentDownloadUrl,
+  LEGACY_DOCUMENT_MESSAGE,
+  LEGACY_DOCUMENT_REF_PREFIX,
   destroyPrivateDocument,
   isOwnedDocumentReference,
+  readSellerDocument,
 } from "../services/upload.service.js";
 import { AppError } from "../utils/AppError.js";
 import { escapeRegex } from "../utils/query.js";
@@ -48,13 +50,15 @@ function asRecord(raw: object): RawDoc {
 function serializeApplication(raw: object): RawDoc {
   const { __v: _version, _id, userId, ...rest } = asRecord(raw);
   const stored = typeof rest.nidOrDocument === "string" ? rest.nidOrDocument : "";
-  const documentUploaded = stored.startsWith(DOCUMENT_REF_PREFIX);
+  const documentLegacy = stored.startsWith(LEGACY_DOCUMENT_REF_PREFIX);
+  const documentUploaded = stored.startsWith(DOCUMENT_REF_PREFIX) || documentLegacy;
   return {
     ...rest,
-    // The private Cloudinary reference never leaves the server; uploaded
-    // documents are only reachable via the admin signed-link endpoint.
+    // Private document references never leave the server; uploaded files are
+    // only reachable through the admin-only document endpoint.
     nidOrDocument: documentUploaded ? DOCUMENT_LABEL : stored,
     documentUploaded,
+    documentLegacy,
     id: String(_id),
     userId: String(userId),
   };
@@ -151,20 +155,30 @@ export async function submitMyApplication(req: Request, res: Response) {
   let documentRef: string;
 
   if (!requestedDoc) {
-    // Re-applying without choosing a new file keeps the uploaded document on file.
+    // Re-applying without choosing a new file keeps the private document on file.
     if (existingDoc.startsWith(DOCUMENT_REF_PREFIX)) {
       documentRef = existingDoc;
+    } else if (existingDoc.startsWith(LEGACY_DOCUMENT_REF_PREFIX)) {
+      throw new AppError(
+        "Your previous document was stored on the old upload service and can no longer be opened. Upload your document again.",
+        400
+      );
     } else {
       throw new AppError("Upload a photo or scan of your NID or business document.", 400);
     }
   } else if (requestedDoc.startsWith(DOCUMENT_REF_PREFIX)) {
-    if (!isOwnedDocumentReference(requestedDoc, userId)) {
+    if (!(await isOwnedDocumentReference(requestedDoc, userId))) {
       throw new AppError(
         "That document upload could not be verified. Please upload the file again.",
         400
       );
     }
     documentRef = requestedDoc;
+  } else if (requestedDoc.startsWith(LEGACY_DOCUMENT_REF_PREFIX)) {
+    throw new AppError(
+      "Old Cloudinary document references can't be used. Upload your document again.",
+      400
+    );
   } else {
     // Legacy text reference (NID number or link) is still accepted.
     documentRef = requestedDoc;
@@ -569,9 +583,10 @@ export async function adminGetSellerDetail(req: Request, res: Response) {
 }
 
 /**
- * GET /api/admin/sellers/:userId/document - returns a short-lived (5 min)
- * signed Cloudinary download link for the seller's uploaded NID / business
- * document. Legacy text references have no file and return 404.
+ * GET /api/admin/sellers/:userId/document - streams the seller's private NID /
+ * business document straight from MongoDB to an authenticated admin. Responses
+ * are never cached (`Cache-Control: no-store`). Old Cloudinary references
+ * return a clear 410 message instead of a broken file.
  */
 export async function adminGetSellerDocument(req: Request, res: Response) {
   const targetId = req.params.userId;
@@ -589,20 +604,33 @@ export async function adminGetSellerDocument(req: Request, res: Response) {
     .lean();
   const stored =
     typeof application?.nidOrDocument === "string" ? application.nidOrDocument : "";
+
+  if (stored.startsWith(LEGACY_DOCUMENT_REF_PREFIX)) {
+    res.setHeader("Cache-Control", "no-store");
+    throw new AppError(LEGACY_DOCUMENT_MESSAGE, 410);
+  }
   if (!stored.startsWith(DOCUMENT_REF_PREFIX)) {
     throw new AppError("No uploaded document is on file for this seller.", 404);
   }
 
-  const document = createDocumentDownloadUrl(stored);
+  const document = await readSellerDocument(stored, targetId);
   if (!document) {
-    throw new AppError("The stored document reference is invalid.", 400);
+    throw new AppError(
+      "The uploaded document could not be found. Ask the seller to upload it again.",
+      404
+    );
   }
 
+  const extension = document.format;
+  res.setHeader("Content-Type", document.mimeType);
+  res.setHeader(
+    "Content-Disposition",
+    `inline; filename="seller-document-${targetId}.${extension}"`
+  );
   res.setHeader("Cache-Control", "no-store");
-  res.json({
-    success: true,
-    data: { document },
-  });
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Length", String(document.bytes));
+  res.status(200).send(document.data);
 }
 
 /** PATCH /api/admin/sellers/:userId/access - suspend, unsuspend, ban or unban a seller. */

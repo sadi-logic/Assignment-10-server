@@ -40,7 +40,7 @@ export const sellerApplicationSchema = z.object({
     .trim()
     .min(20, "Tell buyers about your shop in at least 20 characters")
     .max(600, "Description can be at most 600 characters"),
-  // A `cld:doc:...` reference returned by POST /api/uploads/document, a legacy
+  // A `db:doc:...` reference returned by POST /api/uploads/document, a legacy
   // text value (NID number / link), or "" to keep the document already on file.
   nidOrDocument: z
     .string()

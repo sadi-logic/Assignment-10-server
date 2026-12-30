@@ -1,13 +1,20 @@
+import { Types } from "mongoose";
 import { v2 as cloudinary } from "cloudinary";
 import type { UploadApiOptions, UploadApiResponse } from "cloudinary";
 import { env } from "../config/env.js";
+import { SellerDocument } from "../models/index.js";
 import { AppError } from "../utils/AppError.js";
 
 /** Vercel serverless functions cap request bodies at ~4.5 MB, so keep uploads below that. */
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
-export const DOCUMENT_REF_PREFIX = "cld:doc:";
+/** Stored reference format for private MongoDB documents: `db:doc:<documentId>`. */
+export const DOCUMENT_REF_PREFIX = "db:doc:";
+/** Old Cloudinary references are detected only so we can explain why they can't open. */
+export const LEGACY_DOCUMENT_REF_PREFIX = "cld:doc:";
 export const DOCUMENT_LABEL = "Uploaded document";
+export const LEGACY_DOCUMENT_MESSAGE =
+  "This document was uploaded to the old Cloudinary storage and can no longer be opened. Ask the seller to upload their document again from the seller application.";
 
 export type ImageFormat = "jpg" | "png" | "webp";
 
@@ -208,97 +215,110 @@ export async function uploadListingImage(
 /* Private seller documents (NID / business papers)                    */
 /* ------------------------------------------------------------------ */
 
-export function documentFolderForUser(userId: string): string {
-  return `bechedaw/private/documents/${userId}`;
+/** Stored reference format: `db:doc:<documentId>`. */
+export function buildDocumentReference(documentId: string): string {
+  return `${DOCUMENT_REF_PREFIX}${documentId}`;
 }
 
-/** Stored reference format: `cld:doc:<publicId>|<format>`. */
-export function buildDocumentReference(publicId: string, format: string): string {
-  return `${DOCUMENT_REF_PREFIX}${publicId}|${format.toLowerCase()}`;
-}
-
-export interface ParsedDocumentReference {
-  publicId: string;
-  format: ImageFormat;
-}
-
-export function parseDocumentReference(value: string): ParsedDocumentReference | null {
+export function parseDocumentReference(value: string): string | null {
   if (typeof value !== "string" || !value.startsWith(DOCUMENT_REF_PREFIX)) return null;
-  const rest = value.slice(DOCUMENT_REF_PREFIX.length);
-  const separator = rest.lastIndexOf("|");
-  if (separator <= 0) return null;
-  const publicId = rest.slice(0, separator);
-  const format = rest.slice(separator + 1).toLowerCase();
-  if (!/^[A-Za-z0-9_\-/]+$/.test(publicId) || publicId.includes("..")) return null;
-  if (!ALLOWED_IMAGE_FORMATS.includes(format as ImageFormat)) return null;
-  return { publicId, format: format as ImageFormat };
+  const documentId = value.slice(DOCUMENT_REF_PREFIX.length).trim();
+  if (!/^[0-9a-fA-F]{24}$/.test(documentId)) return null;
+  return documentId;
 }
 
-/** True when `value` is an uploaded document that belongs to `userId`'s private folder. */
-export function isOwnedDocumentReference(value: string, userId: string): boolean {
-  const parsed = parseDocumentReference(value);
-  if (!parsed) return false;
-  return parsed.publicId.startsWith(`${documentFolderForUser(userId)}/`);
+/** True when `value` is a stored document reference owned by `userId`. */
+export async function isOwnedDocumentReference(
+  value: string,
+  userId: string
+): Promise<boolean> {
+  const documentId = parseDocumentReference(value);
+  if (!documentId || !Types.ObjectId.isValid(userId)) return false;
+  const exists = await SellerDocument.exists({
+    _id: new Types.ObjectId(documentId),
+    userId: new Types.ObjectId(userId),
+  });
+  return Boolean(exists);
 }
 
 /**
- * Uploads a seller's NID / business document as a Cloudinary *authenticated*
- * asset. Authenticated assets cannot be fetched from a plain URL; admins get a
- * short-lived signed link via `createDocumentDownloadUrl`.
+ * Stores a seller's NID / business document in the private `sellerDocuments`
+ * MongoDB collection. Nothing is sent to imgbb or any other public host.
  */
 export async function uploadSellerDocument(
   userId: string,
   file: Express.Multer.File | undefined
 ): Promise<{ reference: string; format: ImageFormat; bytes: number }> {
-  const { buffer, format } = validateImageFile(file);
-  const result = await uploadBuffer(buffer, {
-    folder: documentFolderForUser(userId),
-    type: "authenticated",
-    tags: ["seller-document"],
-  });
-  return {
-    reference: buildDocumentReference(result.public_id, format),
+  const { buffer, format, mimetype } = validateImageFile(file);
+  const originalName =
+    typeof file?.originalname === "string"
+      ? file.originalname.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200)
+      : "";
+
+  const created = await SellerDocument.create({
+    userId: new Types.ObjectId(userId),
+    originalName: originalName || "seller-document",
     format,
-    bytes: result.bytes,
+    mimeType: mimetype,
+    bytes: buffer.length,
+    data: buffer,
+  });
+
+  return {
+    reference: buildDocumentReference(String(created._id)),
+    format,
+    bytes: buffer.length,
   };
 }
 
-export interface SignedDocumentLink {
-  url: string;
+export interface StoredSellerDocument {
+  reference: string;
+  filename: string;
   format: ImageFormat;
-  expiresAt: string;
+  mimeType: string;
+  bytes: number;
+  data: Buffer;
 }
 
-/** Builds a short-lived (5 minute) signed download URL for an authenticated asset. */
-export function createDocumentDownloadUrl(reference: string): SignedDocumentLink | null {
-  const parsed = parseDocumentReference(reference);
-  if (!parsed) return null;
-  ensureCloudinaryConfigured();
-  const expiresAtSeconds = Math.floor(Date.now() / 1000) + 5 * 60;
-  const url = cloudinary.utils.private_download_url(parsed.publicId, parsed.format, {
-    resource_type: "image",
-    type: "authenticated",
-    expires_at: expiresAtSeconds,
-  });
+/** Loads a private document (including its binary payload) for an admin request. */
+export async function readSellerDocument(
+  reference: string,
+  userId: string
+): Promise<StoredSellerDocument | null> {
+  const documentId = parseDocumentReference(reference);
+  if (!documentId || !Types.ObjectId.isValid(userId)) return null;
+
+  const stored = await SellerDocument.findOne({
+    _id: new Types.ObjectId(documentId),
+    userId: new Types.ObjectId(userId),
+  })
+    .select("+data")
+    .lean();
+
+  if (!stored) return null;
+  const rawData = (stored as unknown as { data?: unknown }).data;
+  if (!Buffer.isBuffer(rawData) || rawData.length === 0) return null;
+
+  const format = ALLOWED_IMAGE_FORMATS.includes(stored.format as ImageFormat)
+    ? (stored.format as ImageFormat)
+    : "jpg";
   return {
-    url,
-    format: parsed.format,
-    expiresAt: new Date(expiresAtSeconds * 1000).toISOString(),
+    reference,
+    filename: stored.originalName || "seller-document",
+    format,
+    mimeType: MIME_BY_FORMAT[format],
+    bytes: rawData.length,
+    data: rawData,
   };
 }
 
 /** Best-effort removal of a replaced private document; never throws. */
 export async function destroyPrivateDocument(reference: string): Promise<void> {
-  const parsed = parseDocumentReference(reference);
-  if (!parsed || !isCloudinaryConfigured()) return;
+  const documentId = parseDocumentReference(reference);
+  if (!documentId) return;
   try {
-    ensureCloudinaryConfigured();
-    await cloudinary.uploader.destroy(parsed.publicId, {
-      resource_type: "image",
-      type: "authenticated",
-      invalidate: true,
-    });
+    await SellerDocument.deleteOne({ _id: new Types.ObjectId(documentId) });
   } catch {
-    // Cleanup is best-effort; the replaced asset is no longer referenced.
+    // Cleanup is best-effort; the replaced document is no longer referenced.
   }
 }

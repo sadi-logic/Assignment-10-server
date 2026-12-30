@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import {
   uploadAvatarImage,
+  uploadCategoryImage,
   uploadListingImage,
   uploadSellerDocument,
 } from "../services/upload.service.js";
@@ -13,7 +14,7 @@ function requireUserId(req: Request): string {
 
 /**
  * POST /api/uploads/avatar - any signed-in member uploads a profile photo.
- * Returns a public Cloudinary URL that the client then saves through PATCH /api/profile.
+ * Returns a public imgbb URL that the client then saves through PATCH /api/profile.
  */
 export async function uploadProfileAvatar(req: Request, res: Response) {
   const userId = requireUserId(req);
@@ -28,7 +29,7 @@ export async function uploadProfileAvatar(req: Request, res: Response) {
 
 /**
  * POST /api/uploads/listing - an approved, active seller uploads a listing photo.
- * Returns a public Cloudinary URL that the client stores in `images` on the listing form.
+ * Returns a public imgbb URL that the client stores in `images` on the listing form.
  */
 export async function uploadListingPhoto(req: Request, res: Response) {
   const userId = requireUserId(req);
@@ -37,6 +38,21 @@ export async function uploadListingPhoto(req: Request, res: Response) {
   res.status(201).json({
     success: true,
     message: "Listing photo uploaded.",
+    data: { upload },
+  });
+}
+
+/**
+ * POST /api/uploads/category - an admin uploads a category cover photo.
+ * Returns a public imgbb URL that the client stores in the category form.
+ */
+export async function uploadCategoryPhoto(req: Request, res: Response) {
+  const userId = requireUserId(req);
+  const upload = await uploadCategoryImage(userId, req.file);
+
+  res.status(201).json({
+    success: true,
+    message: "Category image uploaded.",
     data: { upload },
   });
 }

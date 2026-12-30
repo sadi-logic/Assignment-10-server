@@ -1,6 +1,4 @@
 import { Types } from "mongoose";
-import { v2 as cloudinary } from "cloudinary";
-import type { UploadApiOptions, UploadApiResponse } from "cloudinary";
 import { env } from "../config/env.js";
 import { SellerDocument } from "../models/index.js";
 import { AppError } from "../utils/AppError.js";
@@ -26,30 +24,20 @@ const MIME_BY_FORMAT: Record<ImageFormat, string> = {
   webp: "image/webp",
 };
 
+const IMGBB_UPLOAD_URL = "https://api.imgbb.com/1/upload";
+const IMGBB_TIMEOUT_MS = 20_000;
+
 const UPLOAD_UNAVAILABLE_MESSAGE =
-  "File uploads are not available yet. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET to the server environment and restart.";
+  "File uploads are not available yet. Add IMGBB_API_KEY to the server environment and restart.";
 
-let configured = false;
-
-/** True when all three Cloudinary credentials are present in the environment. */
-export function isCloudinaryConfigured(): boolean {
-  return Boolean(
-    env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET
-  );
+/** True when the imgbb API key is present in the server environment. */
+export function isImgbbConfigured(): boolean {
+  return Boolean(env.IMGBB_API_KEY);
 }
 
-function ensureCloudinaryConfigured(): void {
-  if (!isCloudinaryConfigured()) {
+function ensureImgbbConfigured(): void {
+  if (!isImgbbConfigured()) {
     throw new AppError(UPLOAD_UNAVAILABLE_MESSAGE, 503);
-  }
-  if (!configured) {
-    cloudinary.config({
-      cloud_name: env.CLOUDINARY_CLOUD_NAME,
-      api_key: env.CLOUDINARY_API_KEY,
-      api_secret: env.CLOUDINARY_API_SECRET,
-      secure: true,
-    });
-    configured = true;
   }
 }
 
@@ -122,97 +110,112 @@ export interface UploadedImage {
   format: string;
 }
 
-interface UploadImageOptions {
-  folder: string;
-  transformation?: string;
-  type?: "upload" | "authenticated";
-  tags?: string[];
-}
-
-function uploadBuffer(buffer: Buffer, options: UploadImageOptions): Promise<UploadApiResponse> {
-  ensureCloudinaryConfigured();
-
-  const uploadOptions: UploadApiOptions = {
-    folder: options.folder,
-    resource_type: "image",
-    type: options.type ?? "upload",
-    unique_filename: true,
-    overwrite: false,
-    ...(options.transformation ? { transformation: options.transformation } : {}),
-    ...(options.tags ? { tags: options.tags } : {}),
+interface ImgbbUploadResponse {
+  success?: boolean;
+  data?: {
+    id?: string;
+    url?: string;
+    width?: string | number;
+    height?: string | number;
+    size?: string | number;
+    image?: { extension?: string };
   };
+  error?: { message?: string };
+}
 
-  return new Promise<UploadApiResponse>((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream(uploadOptions, (error, result) => {
-      if (error) {
-        const detail =
-          typeof error.message === "string" && error.message
-            ? error.message
-            : "Cloudinary rejected the upload.";
-        reject(new AppError(`Image upload failed: ${detail}`, 502));
-        return;
+/**
+ * Sends a validated image to imgbb and returns the hosted `data.url`.
+ * The API key is read from the server environment and never sent to the client.
+ */
+async function uploadToImgbb(
+  buffer: Buffer,
+  format: ImageFormat,
+  originalName?: string
+): Promise<UploadedImage> {
+  ensureImgbbConfigured();
+
+  const form = new FormData();
+  // imgbb accepts the image as a base64 string in the multipart `image` field.
+  form.append("image", buffer.toString("base64"));
+  const safeName = typeof originalName === "string"
+    ? originalName.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, 60)
+    : "";
+  if (safeName) form.append("name", `bechedaw-${safeName}`);
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${IMGBB_UPLOAD_URL}?key=${encodeURIComponent(env.IMGBB_API_KEY)}`,
+      {
+        method: "POST",
+        body: form,
+        signal: AbortSignal.timeout(IMGBB_TIMEOUT_MS),
       }
-      if (!result) {
-        reject(new AppError("Image upload failed. Please try again.", 502));
-        return;
-      }
-      resolve(result);
-    });
-    stream.on("error", () => {
-      reject(new AppError("Image upload failed. Please try again.", 502));
-    });
-    stream.end(buffer);
-  });
+    );
+  } catch {
+    throw new AppError("Image upload failed. Please try again.", 502);
+  }
+
+  let payload: ImgbbUploadResponse | null = null;
+  try {
+    payload = (await response.json()) as ImgbbUploadResponse;
+  } catch {
+    payload = null;
+  }
+
+  const data = payload?.data;
+  const url = typeof data?.url === "string" ? data.url.trim() : "";
+  if (!response.ok || payload?.success === false || !data || !/^https?:\/\//i.test(url)) {
+    throw new AppError("Image upload failed. Please try again.", 502);
+  }
+
+  const width = Number(data.width);
+  const height = Number(data.height);
+  const bytes = Number(data.size);
+
+  return {
+    url,
+    publicId: typeof data.id === "string" ? data.id : "",
+    width: Number.isFinite(width) && width > 0 ? Math.round(width) : 0,
+    height: Number.isFinite(height) && height > 0 ? Math.round(height) : 0,
+    bytes: Number.isFinite(bytes) && bytes > 0 ? Math.round(bytes) : buffer.length,
+    format,
+  };
 }
 
 /* ------------------------------------------------------------------ */
-/* Public images: avatars + listing photos                             */
+/* Public images: avatars, listing photos, category covers (via imgbb) */
 /* ------------------------------------------------------------------ */
 
-/** Avatar uploads live under `bechedaw/avatars/<userId>` and are cropped square. */
+/** Avatar uploads are stored publicly on imgbb; only the returned URL is kept. */
 export async function uploadAvatarImage(
-  userId: string,
+  _userId: string,
   file: Express.Multer.File | undefined
 ): Promise<UploadedImage> {
-  const { buffer } = validateImageFile(file);
-  const result = await uploadBuffer(buffer, {
-    folder: `bechedaw/avatars/${userId}`,
-    transformation: "c_fill,g_face,w_512,h_512,q_auto:good",
-    tags: ["avatar"],
-  });
-  return {
-    url: result.secure_url,
-    publicId: result.public_id,
-    width: result.width,
-    height: result.height,
-    bytes: result.bytes,
-    format: result.format,
-  };
+  const { buffer, format } = validateImageFile(file);
+  return uploadToImgbb(buffer, format, file?.originalname);
 }
 
-/** Listing photos live under `bechedaw/listings/<userId>` and are capped at 1600px. */
+/** Listing photos are stored publicly on imgbb; only the returned URL is kept. */
 export async function uploadListingImage(
-  userId: string,
+  _userId: string,
   file: Express.Multer.File | undefined
 ): Promise<UploadedImage> {
-  const { buffer } = validateImageFile(file);
-  const result = await uploadBuffer(buffer, {
-    folder: `bechedaw/listings/${userId}`,
-    transformation: "c_limit,w_1600,h_1600,q_auto:good",
-    tags: ["listing"],
-  });
-  return {
-    url: result.secure_url,
-    publicId: result.public_id,
-    width: result.width,
-    height: result.height,
-    bytes: result.bytes,
-    format: result.format,
-  };
+  const { buffer, format } = validateImageFile(file);
+  return uploadToImgbb(buffer, format, file?.originalname);
+}
+
+/** Category cover images are stored publicly on imgbb; only the returned URL is kept. */
+export async function uploadCategoryImage(
+  _userId: string,
+  file: Express.Multer.File | undefined
+): Promise<UploadedImage> {
+  const { buffer, format } = validateImageFile(file);
+  return uploadToImgbb(buffer, format, file?.originalname);
 }
 
 /* ------------------------------------------------------------------ */
-/* Private seller documents (NID / business papers)                    */
+/* Private seller documents (NID / business papers) in MongoDB         */
 /* ------------------------------------------------------------------ */
 
 /** Stored reference format: `db:doc:<documentId>`. */

@@ -283,6 +283,30 @@ export interface StoredSellerDocument {
   data: Buffer;
 }
 
+/**
+ * `lean()` queries bypass Mongoose casting, so the MongoDB driver returns a
+ * BSON `Binary` for the Buffer `data` field instead of a Node Buffer. Convert
+ * either representation (or a plain Uint8Array) into a Buffer.
+ */
+function toDocumentBuffer(value: unknown): Buffer | null {
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof Uint8Array) {
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    (value as { _bsontype?: unknown })._bsontype === "Binary"
+  ) {
+    const inner = (value as { buffer?: unknown }).buffer;
+    if (Buffer.isBuffer(inner)) return inner;
+    if (inner instanceof Uint8Array) {
+      return Buffer.from(inner.buffer, inner.byteOffset, inner.byteLength);
+    }
+  }
+  return null;
+}
+
 /** Loads a private document (including its binary payload) for an admin request. */
 export async function readSellerDocument(
   reference: string,
@@ -299,8 +323,8 @@ export async function readSellerDocument(
     .lean();
 
   if (!stored) return null;
-  const rawData = (stored as unknown as { data?: unknown }).data;
-  if (!Buffer.isBuffer(rawData) || rawData.length === 0) return null;
+  const rawData = toDocumentBuffer((stored as unknown as { data?: unknown }).data);
+  if (!rawData || rawData.length === 0) return null;
 
   const format = ALLOWED_IMAGE_FORMATS.includes(stored.format as ImageFormat)
     ? (stored.format as ImageFormat)

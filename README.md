@@ -2,9 +2,9 @@
 
 Express + TypeScript + MongoDB backend for **Bechedaw.com**, a community buy-and-sell
 marketplace in Bangladesh. It powers the public catalogue, verified seller shops, Stripe
-checkout and order fulfilment, verified purchase reviews, Cloudinary uploads, in-app
-notifications, buyer / seller / admin dashboards, MongoDB-aggregation analytics and the
-Gemini-powered shopping assistant.
+checkout and order fulfilment, verified purchase reviews, imgbb image uploads with
+private MongoDB verification documents, in-app notifications, buyer / seller / admin
+dashboards, MongoDB-aggregation analytics and the Gemini-powered shopping assistant.
 
 - **Repository:** <https://github.com/sadi-logic/Assignment-10-server>
 - **Live API URL:** _to be added after the Vercel deployment_ (see [Deploying to Vercel](#deploying-to-vercel); locally `http://localhost:5000/api`)
@@ -18,9 +18,10 @@ Gemini-powered shopping assistant.
   JWT it issues against the client's remote JWKS (`BETTER_AUTH_URL/api/auth/jwks`)
   and loads the caller's role, seller status and ban flags from MongoDB on every request
 - **Payments:** Stripe Checkout (test mode) with a signed webhook + confirm fallback
-- **Uploads:** Cloudinary (profile photos and listing photos are public; seller NID /
-  business documents are stored as private `authenticated` assets and only ever leave
-  the server as short-lived signed URLs for admins)
+- **Uploads:** imgbb for public images (profile, listing and category photos) via the
+  server-side `IMGBB_API_KEY`; seller NID / business documents are stored privately in
+  MongoDB (`sellerDocuments`) and only ever leave the server as an authenticated binary
+  stream for admins
 - **AI:** Google Gemini via `@google/genai`
 
 ## Getting started
@@ -48,7 +49,7 @@ running at `CLIENT_URL` too, since it is the only origin allowed by CORS.
 | `BETTER_AUTH_URL` | yes | Client base URL; JWT issuer + JWKS source |
 | `STRIPE_SECRET_KEY` | for checkout | Stripe test-mode secret key |
 | `STRIPE_WEBHOOK_SECRET` | for webhook | Signing secret for `POST /api/payments/webhook` |
-| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | for uploads | Cloudinary credentials from <https://cloudinary.com/console>. Without them upload endpoints answer `503` with a setup hint; the rest of the API still works |
+| `IMGBB_API_KEY` | for public image uploads | Free API key from <https://api.imgbb.com/>. Used server-side only for profile, listing and category photos. Without it those endpoints answer `503` with a setup hint; private document uploads (MongoDB) and the rest of the API still work |
 | `GEMINI_API_KEY` | for assistant | Enables the shopping assistant; without it `/api/assistant` returns `503` |
 | `GEMINI_MODEL` | no | Overrides the model, default `gemini-3.5-flash-lite` |
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | for seed | Used only by `npm run seed` to create the admin account |
@@ -75,9 +76,11 @@ dev server is running). Every dashboard and role flow can be tested with them.
 | --- | --- | --- | --- |
 | Buyer | `buyer@bechedaw.test` | `BechedawBuyer1` | Browse, wishlist, checkout, track orders, confirm delivery, review delivered purchases, apply to become a seller |
 | Seller | `seller@bechedaw.test` | `BechedawSeller1` | Approved shop "Nusrat's Preloved Corner": create and edit listings, ship/deliver sales, buy from other sellers, view seller analytics and payments |
-| Admin | value of `ADMIN_EMAIL` in `Bechedaw server/.env` | value of `ADMIN_PASSWORD` in `Bechedaw server/.env` | Seeded admin console: users, sellers, listings, categories, orders, transactions, reviews, platform analytics. Real admin credentials are kept out of the repository |
+| Admin | `onik96ahmed@gmail.com` | `BechedawAdmin2026` | Seeded admin console: users, sellers, listings, categories, orders, transactions, reviews, platform analytics |
 
-The buyer/seller demo credentials can be changed with the `SEED_*` variables above.
+The admin test account is created from `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`
+when `npm run seed` runs. The buyer/seller demo credentials can be changed with the
+`SEED_*` variables above; use your own admin credentials for a production deployment.
 
 ## Features
 
@@ -94,18 +97,26 @@ The buyer/seller demo credentials can be changed with the `SEED_*` variables abo
 - **Seller onboarding:** buyers submit an application with a shop name, description
   and a privately uploaded NID / business document. Admins approve or reject with a
   reason; approved applicants become sellers, rejected applicants can re-apply.
-- **Cloudinary uploads:**
-  - `POST /api/uploads/avatar` (any signed-in member) - square 512px face-cropped
-    profile photo.
-  - `POST /api/uploads/listing` (approved sellers) - listing photos, limited to
-    1600px, up to 6 per listing (enforced by the client).
-  - `POST /api/uploads/document` (buyers and sellers) - private NID / business
-    document stored with Cloudinary delivery type `authenticated`. The public seller
-    serializers only ever expose `"Uploaded document"` + `documentUploaded: true`.
+- **Image uploads & private documents:**
+  - Public image endpoints send the validated file to imgbb (`POST
+    https://api.imgbb.com/1/upload`) with the server-only `IMGBB_API_KEY` and store
+    only the returned `data.url`:
+    - `POST /api/uploads/avatar` (any signed-in member) - profile photo.
+    - `POST /api/uploads/listing` (approved sellers) - listing photo; up to 6 per
+      listing (enforced by the client).
+    - `POST /api/uploads/category` (admin only) - category cover image.
+  - `POST /api/uploads/document` (buyers and sellers) - NID / business document
+    stored privately in the MongoDB `sellerDocuments` collection, never on imgbb. The
+    binary `data` field is excluded from normal queries. Seller-facing payloads only
+    expose `"Uploaded document"`, `documentUploaded: true` and (for old references)
+    `documentLegacy: true`.
   - All uploads accept JPG, PNG or WebP up to 4 MB as multipart field `file`. The
     file's magic bytes must match its declared MIME type.
-  - `GET /api/admin/sellers/:userId/document` returns a signed URL that expires after
-    5 minutes (`Cache-Control: no-store`); only admins can call it.
+  - `GET /api/admin/sellers/:userId/document` streams the stored bytes straight from
+    MongoDB to an authenticated admin with `Cache-Control: no-store`,
+    `X-Content-Type-Options: nosniff` and an inline `Content-Disposition`. Old
+    Cloudinary references (`cld:doc:...`) return `410` with a clear message asking the
+    seller to upload the document again.
 - **Checkout & orders:** Stripe Checkout sessions in BDT for a listing; the webhook
   (and a confirm fallback) records the payment, marks the order paid, reserves the
   listing and cancels competing unpaid orders with automatic refunds. Duplicate
@@ -123,8 +134,9 @@ The buyer/seller demo credentials can be changed with the `SEED_*` variables abo
   `DELETE /api/wishlist/:listingId`).
 - **Notifications:** in-app notifications (stored in the `notifications` collection) are
   created when an admin approves, rejects or removes a listing; when a seller
-  application is approved or rejected; when a seller is suspended or promoted; when a
-  seller receives a new paid order; and when a payment succeeds for a buyer. Users can
+  application is approved or rejected; when a seller is suspended or a buyer is
+  promoted to seller; when a seller receives a new paid order; and when a payment
+  succeeds for a buyer. Users can
   list their notifications with an unread count, mark one as read or mark all as read.
 - **Payment history:** `GET /api/payments/mine` (any member) and
   `GET /api/payments/seller` (seller) return rows plus a summary
@@ -138,7 +150,7 @@ The buyer/seller demo credentials can be changed with the `SEED_*` variables abo
     listing status counts, order counts/revenue/status mix, payment totals, pending
     applications, monthly listings/orders/revenue, seller-application funnel, top
     sellers by paid revenue, popular categories, payment status mix, recent orders.
-- **Admin console data:** user search and role filter, ban/unban, promote to admin,
+- **Admin console data:** user search and role filter, ban/unban, promote to seller,
   seller list/detail with private document access, seller approve/reject and
   suspend/unsuspend/ban/unban, listing moderation (approve, reject with reason,
   feature/unfeature, remove), category CRUD, order search/status/date-range filters
@@ -169,9 +181,10 @@ return `{ "success": false, "message": "..." }` (Zod validation failures add
 | Listings | `GET /listings/mine`, `GET /listings/mine/:id` | seller | Seller's own listings with status counts |
 | Listings | `POST /listings`, `PATCH /listings/:id`, `DELETE /listings/:id` | approved seller | Create / edit (re-enters moderation) / delete unused listing |
 | Sellers | `GET /sellers/:id`, `GET /sellers/:id/reviews` | public | Approved seller shop profile and reviews |
-| Uploads | `POST /uploads/avatar` | signed-in member | Upload a profile photo (multipart `file`) |
-| Uploads | `POST /uploads/listing` | approved seller | Upload a listing photo (multipart `file`) |
-| Uploads | `POST /uploads/document` | buyer or seller | Upload a private NID / business document (multipart `file`) |
+| Uploads | `POST /uploads/avatar` | signed-in member | Upload a profile photo to imgbb (multipart `file`) |
+| Uploads | `POST /uploads/listing` | approved seller | Upload a listing photo to imgbb (multipart `file`) |
+| Uploads | `POST /uploads/category` | admin | Upload a category cover image to imgbb (multipart `file`) |
+| Uploads | `POST /uploads/document` | buyer or seller | Upload a private NID / business document stored in MongoDB (multipart `file`) |
 | Wishlist | `GET /wishlist`, `POST /wishlist/:listingId`, `DELETE /wishlist/:listingId` | signed-in member | Read / add / remove saved listings |
 | Orders | `POST /orders`, `GET /orders`, `GET /orders/:id`, `POST /orders/:id/cancel`, `PATCH /orders/:id/deliver` | buyer or seller | Checkout session, order history, detail, cancel unpaid order, confirm delivery on a shipped paid order |
 | Payments | `POST /payments/webhook`, `POST /payments/confirm` | Stripe signature / bearer | Mark paid orders and reserve listings |
@@ -183,9 +196,9 @@ return `{ "success": false, "message": "..." }` (Zod validation failures add
 | Seller applications | `GET /seller-applications/me`, `PUT /seller-applications/me` | buyer or seller | Read / submit the seller application (business name, description, uploaded document) |
 | Profile | `GET /profile`, `PATCH /profile` | signed-in member | Read / update name, phone, address and profile photo URL |
 | Admin - overview | `GET /admin/stats` | admin | Platform totals (kept for compatibility; `/analytics/admin` is the dashboard source) |
-| Admin - users | `GET /admin/users`, `GET /admin/users/:id`, `PATCH /admin/users/:id/status`, `PATCH /admin/users/:id/promote` | admin | Search/filter members, details, `ban` / `unban`, promote to admin |
+| Admin - users | `GET /admin/users`, `GET /admin/users/:id`, `PATCH /admin/users/:id/status`, `PATCH /admin/users/:id/promote` | admin | Search/filter members, details, `ban` / `unban`, promote to seller |
 | Admin - sellers | `GET /admin/sellers`, `GET /admin/sellers/:userId`, `PATCH /admin/sellers/:userId` | admin | Seller applications queue, detail, moderation (`approve` / `reject` + reason) |
-| Admin - sellers | `GET /admin/sellers/:userId/document`, `PATCH /admin/sellers/:userId/access` | admin | Signed 5-minute document link; access actions `suspend`, `unsuspend`, `ban`, `unban` |
+| Admin - sellers | `GET /admin/sellers/:userId/document`, `PATCH /admin/sellers/:userId/access` | admin | Stream the private document bytes from MongoDB (`Cache-Control: no-store`; `410` for legacy Cloudinary references); access actions `suspend`, `unsuspend`, `ban`, `unban` |
 | Admin - listings | `GET /admin/listings`, `PATCH /admin/listings/:id` | admin | Listing moderation: `approve`, `reject` (+ `rejectionReason`), `feature`, `unfeature`, `remove` |
 | Admin - categories | `GET /admin/categories`, `POST /admin/categories`, `PATCH /admin/categories/:id`, `DELETE /admin/categories/:id` | admin | Category CRUD |
 | Admin - orders | `GET /admin/orders`, `GET /admin/orders/:id`, `POST /admin/orders/:id/refund` | admin | Order oversight with status/search/date filters, detail, Stripe refund |
@@ -212,16 +225,23 @@ return `{ "success": false, "message": "..." }` (Zod validation failures add
 - Multipart field name is `file`; max size 4 MB (`413` when larger); one file per request.
 - Allowed MIME types are `image/jpeg`, `image/png` and `image/webp`; the server also
   checks magic bytes and rejects mismatches (`400`).
-- Avatars go to `bechedaw/avatars/<userId>` (512x512 face crop); listing photos go to
-  `bechedaw/listings/<userId>` (fit within 1600x1600); documents go to
-  `bechedaw/private/documents/<userId>` as private authenticated assets.
-- Seller application documents are stored as a Cloudinary reference
-  (`cld:doc:<publicId>|<format>`). Documents are never returned in public or
-  seller-facing payloads - only `"Uploaded document"` + `documentUploaded` - and
-  replaced documents are deleted best-effort.
-- If Cloudinary env vars are missing, valid uploads return `503` with a message naming
-  the variables to add. If a chosen host has no Cloudinary configured (local dev), the
-  client shows that message inline.
+- Public images (avatar, listing photo, category cover) are forwarded to imgbb from
+  the server using `IMGBB_API_KEY`; only the returned imgbb `data.url` is stored in
+  MongoDB. The API key is never sent to the client or written to logs. If the key is
+  missing those endpoints return `503` with a setup message; if imgbb fails or returns
+  an unexpected response the API answers `502` with a generic retry message.
+- Seller NID / business documents are stored in MongoDB (`sellerDocuments`) as
+  `db:doc:<documentId>` and are never sent to imgbb or any other public host. The
+  binary payload is excluded from normal queries; only the admin download handler
+  selects it and streams it with `Cache-Control: no-store`. Seller application
+  payloads only ever expose `"Uploaded document"` plus `documentUploaded` and
+  `documentLegacy`; replaced documents are deleted best-effort. Re-applying without a
+  new file keeps a valid stored document, but a legacy `cld:doc:` reference must be
+  replaced with a fresh upload.
+- Old Cloudinary document references (`cld:doc:...`) are detected only to explain the
+  failure: `GET /api/admin/sellers/:userId/document` returns `410` with a message
+  asking the seller to upload again, and `PUT /api/seller-applications/me` rejects a
+  legacy reference (`400`). New uploads never use Cloudinary.
 
 ### Assistant notes
 
@@ -251,9 +271,8 @@ GitHub repositories.
 3. Add the environment variables from the table above to the Vercel project
    (`NODE_ENV=production`, `MONGODB_URI`, `BETTER_AUTH_URL=https://<client>.vercel.app`,
    `CLIENT_URL=https://<client>.vercel.app`, `STRIPE_SECRET_KEY`,
-   `STRIPE_WEBHOOK_SECRET`, `GEMINI_API_KEY`, `CLOUDINARY_CLOUD_NAME`,
-   `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `ADMIN_*` if you want to run
-   the seed against the production database).
+   `STRIPE_WEBHOOK_SECRET`, `GEMINI_API_KEY`, `IMGBB_API_KEY`, and `ADMIN_*` if you
+   want to run the seed against the production database).
 4. Deploy and open `https://<server>.vercel.app/api/health` - it should return
    `{ "success": true, ... }`. The API base URL is `https://<server>.vercel.app/api`.
 5. In the client Vercel project set `NEXT_PUBLIC_API_URL=https://<server>.vercel.app/api`.
@@ -278,9 +297,12 @@ GitHub repositories.
 | `cookie-parser` | Reads cookies if a client sends them alongside the bearer token |
 | `jose` | Fetches and verifies BetterAuth JWTs via the remote JWKS |
 | `stripe` | Checkout sessions, webhooks and refunds |
-| `cloudinary` | Image uploads, transformations and signed private document URLs |
 | `multer` | In-memory multipart parsing for the 4 MB image uploads |
 | `@google/genai` | Gemini shopping assistant |
+
+imgbb is called through Node's built-in `fetch`, `FormData` and `AbortSignal.timeout`
+APIs, and private documents use Mongoose's `Buffer` type, so no image SDK or cloud
+storage package is required.
 
 **Dev dependencies**
 
@@ -298,10 +320,10 @@ api/
 src/
   app.ts, index.ts           Express app wiring + local server bootstrap
   config/                    env (Zod-validated) and MongoDB connection
-  models/                    Mongoose schemas (User, Category, Listing, Order, Payment, Review, SellerApplication, Notification)
+  models/                    Mongoose schemas (User, Category, Listing, Order, Payment, Review, SellerApplication, SellerDocument, Notification)
   middlewares/               JWT auth (authenticate / role guards), upload (multer), error handling
   validators/                Zod request schemas
-  services/                  Listing helpers, order serialization, payments, reviews, assistant, Cloudinary upload service
+  services/                  Listing helpers, order serialization, payments, reviews, assistant, imgbb + MongoDB document upload service
   controllers/               Route handlers grouped by area
   routes/                    Express routers mounted under /api
   seed/                      Idempotent seed script
@@ -314,7 +336,8 @@ vercel.json                  Rewrites every path to api/index.ts
 - Zod errors become `400` with `{ success: false, message: "Validation failed", errors }`.
 - Mongo duplicate key (`11000`) becomes `409 Duplicate value for <field>`.
 - Unknown routes return `404 Route not found: METHOD /path`.
-- Stripe, Gemini and Cloudinary secrets are never logged; assistant and upload failure
+- Stripe, Gemini and imgbb secrets are never logged; assistant and upload failure
   logs redact credentials.
-- When Cloudinary is not configured, upload endpoints return `503` with an actionable
-  message instead of crashing; startup does not require Cloudinary credentials.
+- When `IMGBB_API_KEY` is not configured, public image upload endpoints return `503`
+  with an actionable message instead of crashing; startup does not require imgbb
+  credentials, and private document uploads keep working because they use MongoDB.

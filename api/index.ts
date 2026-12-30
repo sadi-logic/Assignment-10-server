@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import mongoose from "mongoose";
-import { createApp } from "../src/app.js";
+import app from "../src/app.js";
 import { connectDB } from "../src/config/db.js";
 
 /**
@@ -11,7 +11,6 @@ import { connectDB } from "../src/config/db.js";
  * connected lazily and shared across warm invocations; the connection promise
  * is cached so concurrent cold-start requests wait on a single handshake.
  */
-const app = createApp();
 let connecting: Promise<void> | null = null;
 
 async function ensureDatabase(): Promise<void> {

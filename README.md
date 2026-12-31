@@ -7,8 +7,8 @@ private MongoDB verification documents, in-app notifications, buyer / seller / a
 dashboards, MongoDB-aggregation analytics and the Gemini-powered shopping assistant.
 
 - **Repository:** <https://github.com/sadi-logic/Assignment-10-server>
-- **Live API URL:** _to be added after the Vercel deployment_ (see [Deploying to Vercel](#deploying-to-vercel); locally `http://localhost:5000/api`)
-- **Client repository:** <https://github.com/sadi-logic/Assignment-10-client>
+- **Live API URL:** <https://bechedaw-server-flax.vercel.app/api> (see [Deploying to Vercel](#deploying-to-vercel); locally `http://localhost:5000/api`)
+- **Client repository:** <https://github.com/sadi-logic/Assignment-10-client> (live site: <https://bechedaw-neon.vercel.app>)
 
 ## Tech stack
 
@@ -162,7 +162,7 @@ when `npm run seed` runs. The buyer/seller demo credentials can be changed with 
 
 ## API overview
 
-Base URL: `http://localhost:5000/api` (locally) or `https://<your-server>.vercel.app/api`.
+Base URL: `https://bechedaw-server-flax.vercel.app/api` (live) or `http://localhost:5000/api` (locally).
 Every response uses the envelope `{ "success": true, "data": ... }` on success; errors
 return `{ "success": false, "message": "..." }` (Zod validation failures add
 `errors: [{ "path": "...", "message": "..." }]` with HTTP 400). List endpoints use
@@ -280,8 +280,6 @@ GitHub repositories.
    `https://<server>.vercel.app/api/payments/webhook`.
 6. Seed the production database once from your machine with the same `MONGODB_URI`
    and `BETTER_AUTH_URL=https://<client>.vercel.app`, then run `npm run seed`.
-7. Replace the live URL placeholder at the top of this README and of the client README
-   with the deployed URLs.
 
 ## npm packages
 

@@ -53,14 +53,23 @@ function roundMoney(value: unknown): number {
   return Math.round(num(value) * 100) / 100;
 }
 
-function rowsToStatusList(rows: Array<{ _id?: unknown; count?: unknown }>) {
-  return rows
-    .filter((row) => typeof row._id === "string" && row._id.length > 0)
-    .map((row) => ({ status: String(row._id), count: num(row.count) }));
+type StatusAggregationRow = { _id?: unknown; status?: unknown; count?: unknown };
+
+/** Aggregations project the group key as `status`; some legacy rows still use `_id`. */
+function statusKey(row: StatusAggregationRow): string | null {
+  const value = row.status ?? row._id;
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function statusCount(rows: Array<{ _id?: unknown; count?: unknown }>, key: string): number {
-  return num(rows.find((row) => row._id === key)?.count);
+function rowsToStatusList(rows: StatusAggregationRow[]) {
+  return rows.flatMap((row) => {
+    const status = statusKey(row);
+    return status ? [{ status, count: num(row.count) }] : [];
+  });
+}
+
+function statusCount(rows: StatusAggregationRow[], key: string): number {
+  return num(rows.find((row) => statusKey(row) === key)?.count);
 }
 
 /** Buyer analytics: aggregation-only figures for the buyer overview. */

@@ -384,8 +384,10 @@ export async function confirmPaidCheckoutSession(
   await recordPaidPayment(order, session);
   await releaseCompetingOrders(order);
 
-  const buyer = await User.findById(order.buyerId).select("name").lean();
+  const buyer = await User.findById(order.buyerId).select("name role").lean();
   const buyerName = buyer?.name || "A buyer";
+  const buyerOrdersPath =
+    buyer?.role === "seller" ? "/dashboard/seller/orders" : "/dashboard/user/orders";
   const listingTitle = claimed.title || "your listing";
 
   await Promise.all([
@@ -401,7 +403,7 @@ export async function confirmPaidCheckoutSession(
       type: "payment_success",
       title: "Payment confirmed",
       message: `Your payment for "${listingTitle}" was successful. The seller will ship it soon.`,
-      link: `/dashboard/user/orders/${orderId}`,
+      link: `${buyerOrdersPath}/${orderId}`,
     }),
   ]);
 
